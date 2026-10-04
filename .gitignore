@@ -1,0 +1,13 @@
+# Your settings and the monitor's data never belong in version control.
+.env
+data/
+
+# Playwright output, if you ever run a test outside the monitor.
+test-results/
+playwright-report/
+
+# The release files are downloaded beside this folder, not committed into it.
+scilo-synth-monitor-images.tar.gz
+scilo-synth-monitor-deploy.zip
+SHA256SUMS.txt
+*.em7pp
