@@ -1,0 +1,1251 @@
+# API Reference
+
+Every HTTP route this service exposes, what it takes, what it returns, and what
+tier it requires.
+
+**Base URL.** In production the container listens on port 8000 behind the
+`nginx` service, which terminates TLS on 443 — so external callers use
+`https://<host>/...`. The `debug` compose service publishes 8000 directly
+(`http://localhost:8000/...`, host-only unless `DEBUG_BIND_ADDRESS` widens it)
+and bypasses nginx entirely; that is a development posture, not a protected
+one.
+
+**Content types.** Request bodies are `application/json` unless noted. Responses
+are JSON unless noted (four exceptions: the screenshot endpoint returns
+`image/png`, the trace download returns `application/zip`, the CSV export
+returns `text/csv`, and `/ui/*` returns HTML).
+
+**Errors.** Every JSON route returns errors in one shape:
+
+```json
+{ "error": "Test not found" }
+```
+
+Some routes add fields alongside `error` (`POST /api/tests/:name/run` adds
+`status`); none replace it.
+
+**Rate limit.** 100 requests per minute per client across the UI and API, and
+a separate 600 per minute per client for each of the machine routes —
+`/api/results/latest`, `/api/monitor/status`, `/api/runs/:runId/screenshot` and
+`/api/health` — so browser traffic can never exhaust SL1's polling
+(`src/auth/client-source.ts`). Exceeding either returns 429. Behind the bundled
+nginx the client is the address nginx saw (its `X-Real-IP`); that header is
+believed only from the proxy (`TRUSTED_PROXY_ADDRS`). The sign-in forms carry
+a stricter limit of their own — see [Authentication](#authentication).
+
+**Kept in sync by hand.** This file is written, not generated — adding a route
+does not update it. Issue #88 tracks replacing it with an OpenAPI spec generated
+from the route schemas Fastify already holds; that work is scheduled after the
+CyberArk integration, which is expected to add endpoints.
+
+---
+
+## Authentication
+
+**Every deployment requires sign-in.** There is no open mode. The identity
+source is chosen by at most one on-switch:
+
+| Identity source | Behaviour |
+|---|---|
+| Neither `AUTH_LDAP_URL` nor `AUTH_OIDC_ISSUER_URL` set (built-in accounts, the default) | Usernames and passwords held by the monitor. Sign-in is a username/password form. A monitor with no enabled built-in Admin is in **setup** until claimed at `/setup` with the one-time code from its log. |
+| `AUTH_LDAP_URL` set (LDAP) | Directory users sign in with a username/password form. Built-in **Admins** can also sign in, as break-glass, at `/login/local`. |
+| `AUTH_OIDC_ISSUER_URL` set (OIDC) | Directory users sign in through the identity provider; there is no password endpoint for them. Built-in Admins sign in at `/login/local`, as under LDAP. |
+| Both set | The server refuses to start. |
+
+Under every source a session cookie is required for everything except the
+exempt paths below, and tiers are enforced on every route.
+
+**Signing in with a password** — built-in accounts, or LDAP. `POST /login` with
+`application/x-www-form-urlencoded` (not JSON), fields `username` and
+`password`, optionally `next`. Success is a `302` to `next` (default `/ui`) with
+a session cookie; send that cookie on subsequent requests. Failure re-renders
+the sign-in page (HTML) with a generic message and a reference. Break-glass
+sign-in under LDAP or OIDC is the same request to `POST /login/local`, which
+exists only under those methods. Both refuse a `Sec-Fetch-Site` other than
+`same-origin` (an absent header is allowed, for non-browser clients). Under
+built-in accounts, `POST /login` while the monitor is in setup redirects to
+`/setup` without reading the credentials.
+
+**Signing in under OIDC.** `GET /login/oidc` redirects the browser to the
+provider and sets a ten-minute, path-scoped transaction cookie; the provider
+sends the browser back to `GET /login/oidc/callback?code=…&state=…`, which
+verifies the answer and sets the same session cookie a password sign-in does.
+This is a browser flow — it cannot be driven from `curl` without a real login
+at the provider. `POST /login` does not exist under OIDC (404).
+
+`POST /logout` or `GET /logout` ends the session **in that browser only**; there
+is no route that signs a user out everywhere. Under OIDC it clears the local
+session only; the user remains signed in at the provider.
+
+**Sessions** last eight hours from sign-in. The cookie names the user and a
+session generation; the role, and whether the account is still enabled, are
+**read from the database on every request**. So a role change, a disable, a
+password reset or a delete takes effect on the target user's **next request**,
+not at their next sign-in. A session ended that way gets `401` on an API route,
+or a redirect to `/login?ended=1` (one neutral notice for every cause) on a
+page.
+
+**Tiers** are `viewer < operator < admin`, stored on the app's own `users.role`
+— the directory answers only "is this password right" and "is this person in the
+gating group"; the OIDC provider answers only "who is this" and "what is their
+verified email". Roles are never read from provider claims.
+
+**Refusals from the gate**, before any route runs:
+
+| Situation | API request | Browser request (path starts with `/ui`, or `Accept: text/html`) |
+|---|---|---|
+| Built-in accounts, no enabled built-in Admin yet | `401 {"error": "Setup required", "next": "/setup"}` | `302` to `/setup` |
+| No session, or a session that has ended | `401 {"error": "Authentication required"}` | `302` to `/login?next=…` (or `/login?ended=1`) |
+| The user holds a temporary password | `403 {"error": "Password change required", "next": "/account/password"}` | `302` to `/account/password?next=…` |
+| Signed in, tier too low | `403 {"error": "Insufficient permissions"}` | — |
+
+`next` names the page a person has to visit in a browser; an API client
+cannot complete either step itself. A user with a temporary password can reach
+only `/account/password`, `/logout` and `GET /api/users/me` until they have
+chosen their own.
+
+**Rate limits on sign-in.** Each form that checks a secret — `POST /login`,
+`POST /login/local`, `POST /setup` and `POST /account/password` — accepts 10
+requests a minute per client, in its own counter separate from the general
+limit. Exceeding it re-renders that page at `429` — the sign-in forms with
+the same generic failure as any other refusal, the setup page with a message
+saying to wait. Separately, a built-in username is suspended for 15 minutes after 100
+consecutive wrong passwords, except for a browser presenting a valid
+known-device cookie for it (issued on a successful sign-in, 90 days, path
+`/login`).
+
+### Paths reachable without a session
+
+These stay open, because each has a live machine consumer that cannot present
+credentials, or exists to create the session:
+
+| Path | Why it is exempt |
+|---|---|
+| `GET /api/health` | The container's `HEALTHCHECK`. Gating it makes Docker restart a healthy container. |
+| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. |
+| `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
+| `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
+| `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
+| `/login`, `/logout` | Exempt by definition. |
+| `/login/local` | Break-glass sign-in for built-in Admins. Mounted only under LDAP or OIDC; 404 under built-in accounts, where `/login` is that form. |
+| `/login/oidc`, `/login/oidc/callback` | Sign-in plumbing under OIDC, exempt in the same sense — a route that sends you to the provider, and the one the provider sends you back to, cannot require the session they exist to create. They are mounted only when the method is OIDC; otherwise they 404. |
+| `/setup` | Claiming a monitor with no Admin. It exists for people who cannot have a session, and it is where the gate sends everyone while setup is pending. |
+
+These stay reachable while the monitor is in setup, so SL1 collection and the
+health check are unaffected by an unclaimed monitor.
+
+`/account/password` is **not** exempt: it needs a session, and is the one page a
+user holding a temporary password can reach.
+
+Restricting the machine-consumed paths by source address is a separate,
+network-layer control in `nginx/nginx.conf`.
+
+### `GET /setup`, `POST /setup` — no session
+
+The page that claims a monitor with no Admin. Rendered only while setup is
+pending; otherwise `GET` redirects to `/login?setup=done`. Responses carry
+`Cache-Control: no-store`.
+
+`POST /setup` takes `application/x-www-form-urlencoded` fields `code` (the
+one-time code from the log; case and dashes are not significant), `username`,
+`password` and `confirm`. It refuses a `Sec-Fetch-Site` other than
+`same-origin` (absent is allowed), is rate limited as above, and checks in
+order: still pending (otherwise a redirect to `/login?setup=done`), the code,
+then the password rules. On success it creates the Admin, burns the code,
+records the event, signs the browser in and redirects to `/ui`. On failure it
+re-renders the page with the code and username kept and every reason listed:
+
+| Status | Meaning |
+|---|---|
+| 302 | Claimed: signed in, to `/ui`. Or setup was already completed: to `/login?setup=done` |
+| 400 | Username or password refused; every reason is listed |
+| 401 | Wrong setup code |
+| 403 | Cross-site submission |
+| 429 | Rate limited; the page says to wait |
+
+The code is printed to the container log at start-up and whenever setup
+recurs; it changes on every restart and stops working as soon as an Admin
+exists by any route.
+
+### `GET /account/password`, `POST /account/password` — signed in, built-in accounts
+
+Change your own password. A directory or SSO user gets `403`. Two modes, read
+from the account on every request:
+
+- **Forced** — the user holds a temporary password. A page without the
+  navigation shell asks for the temporary password again, then the new one
+  twice. If the temporary password has expired, the page says so and offers
+  only *Sign out*.
+- **Voluntary** — anyone else: current password, then the new one twice.
+
+`POST` takes `application/x-www-form-urlencoded` fields `current`, `password`,
+`confirm` and optionally `next`. It refuses cross-site submissions like the
+sign-in forms and is rate limited as above. A wrong current password is refused
+and does not count toward the username's suspension. The new password must meet
+the rules (15 characters or more, not a common password, not mostly the
+username or the product's name) and differ from the current one. On success
+every other session of that user ends, this browser is re-signed, and it is
+redirected to `next` with `password_changed=1`.
+
+| Status | Meaning |
+|---|---|
+| 302 | Changed. Or, if an Admin reset or disabled the account meanwhile, to `/login?ended=1` |
+| 400 | New password refused, or the two new passwords differ |
+| 401 | Wrong current (or temporary) password |
+| 403 | Cross-site submission, a directory or SSO user, or an expired temporary password |
+| 429 | Rate limited |
+
+---
+
+## SL1 integration
+
+### `GET /api/results/latest`
+
+The contract between this system and ScienceLogic SL1. Shaped for the REST
+Toolkit Snippet Framework's jmespath step with `index: true`. **No
+authentication.**
+
+| Parameter | In | Required | Notes |
+|---|---|---|---|
+| `group` | query | yes | Group name, matched leniently (below). Designed for SL1's `${silo_comp_name}`, the device's own name. |
+
+**Lenient matching.** One Dynamic App can poll `?group=${silo_comp_name}` for
+every synthetic device, because a readable device name finds its group:
+`Skylar One Journey` → `skylar-one-journey`.
+- **An exact group name always wins**, so existing Dynamic Apps are unaffected.
+- **Otherwise both sides are normalised** (lower-case; each run of characters
+  other than a-z and 0-9 becomes one hyphen) and the **single** group that
+  matches is used.
+- **The response's `group` is the canonical group that was used.**
+- **A name that matches nothing, or that matches two different groups**
+  (e.g. `a-b` and `a_b`), finds no steps rather than guessing.
+
+An unknown group is not an error — it returns an empty `steps` array and
+`seconds_since_last_run: null`.
+
+```json
+{
+  "container_id": "synth-monitor-01",
+  "group": "production",
+  "polled_at": "2026-09-01T14:32:10.412Z",
+  "seconds_since_last_run": 47,
+  "steps": [
+    {
+      "step_name": "checkout_transaction__verify_sales_tax",
+      "display_name": "Checkout Transaction > Verify sales tax",
+      "test_name": "Checkout Transaction",
+      "run_id": 1842,
+      "status": 1,
+      "duration_s": 1.24,
+      "error": null,
+      "http_error_count": 0,
+      "last_run": "2026-09-01T14:31:23.000Z",
+      "consecutive_failures": 0,
+      "failure_url": "https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
+      "event_text": "Checkout Transaction > Verify sales tax - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure"
+    }
+  ]
+}
+```
+
+Field notes that matter when building thresholds:
+
+- **`status` is numeric** — `1` = passed, `0` = failed. (The database stores the
+  strings `passed`/`failed`; the conversion happens here so SL1 can threshold
+  on it.)
+- **`step_name`** is the SL1 collection object index, formatted
+  `{test}__{step}` with a double underscore. Both halves are lowercased with
+  `[^a-z0-9]+` collapsed to `_`.
+- **`seconds_since_last_run`** is computed at request time, so it climbs on its
+  own — it is the value to threshold to notice the monitor has *stopped*. Every
+  other field freezes at its last healthy value if Playwright dies, and looks
+  fine forever. It is `null`, never `0`, when the group has no runs at all;
+  `0` would read as "collected just now" and alert on nothing.
+- **`run_id`** builds the screenshot URL: `/api/runs/{run_id}/screenshot`.
+- **`duration_s`** is seconds, rounded to two decimals.
+- **`error` is a bounded summary, not the raw Playwright message** (changed in
+  v0.9.0 — see [#76](https://github.com/echambers1112/scilo-synth-monitor/issues/76)).
+  It carries the assertion and its labelled lines (`Locator`, `Expected`,
+  `Received`, `Timeout`), each bounded, with the call log removed — a few
+  hundred bytes rather than the tens of kilobytes a failing assertion against a
+  real page used to send on every poll. The type is unchanged (string or
+  `null`), so no Dynamic Application change is needed. The full original text
+  is kept in the database and shown in the web UI, and is deliberately not in
+  this payload.
+
+#### Event fields: `consecutive_failures`, `failure_url`, `event_text`
+
+Added for the SL1 service kit. **Additive: no Dynamic Application change is
+needed.** No existing key was renamed or retyped, so a Dynamic Application built
+against the earlier shape collects unchanged and simply ignores the new keys.
+All three are present on every step, passing or failing.
+
+- **`consecutive_failures`** (number) — how many of the test's runs are newer
+  than its latest passed run, or all of its runs if it has never passed. Any
+  status other than `passed` counts (`failed`, `timedOut`, `interrupted`,
+  `skipped`) -- the same "not passed" rule that makes `status` `0`. The two
+  still measure different things: `status` is per **step**, the count is per
+  **run**, and the `(whole run)` row below is what keeps them from disagreeing
+  about a run that failed with no failing step. It is a property of the
+  **test**: every row of that test, including its `(whole run)` row, carries
+  the same value. A "failed twice in a row" alert is
+  `status == 0` and `consecutive_failures >= 2`; it clears when `status == 1`.
+- **`failure_url`** (string or `null`) — a stable per-test link,
+  `<SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/latest-failure`, which
+  redirects to the test's newest failed run. It is the same on every poll. It is
+  `null` — present, not omitted — when `SYNTH_PUBLIC_URL` is not configured.
+- **`event_text`** (string) — `display_name`, plus ` - <failure_url>` when a
+  public URL is configured. It is meant to be the event message (for example in
+  a Label-class collection object read as `%L`), and it is **deliberately
+  stable across runs**: it holds no count, run id, timestamp or error text, so it
+  is byte-identical on every poll until a test or step is renamed. A message that
+  changed per run would become a new event under SL1 message matching and break
+  auto-clear. It is capped at 240 characters (provisional, pending confirmation
+  against SL1's message field); when over the cap, the test and step names are
+  truncated with `...` and the link is never cut.
+
+#### The `(whole run)` row
+
+Every test in the group whose latest run exists gets **exactly one extra row,
+always present**, after its step rows: `display_name` is
+`<Test> > (whole run)`, so `step_name` is `<test>__whole_run` (for example
+`checkout_transaction__whole_run`).
+
+*Why it exists.* The alert reads `status` per step but `consecutive_failures`
+per run. Two kinds of failed run slip between them:
+
+- a run that fails **outside every `test.step()`** — an assertion after the
+  last step, a runtime skip — has every step at `status: 1`, so no step row
+  ever meets `status == 0`, and the alert never fires;
+- a run that fails **before any top-level step exists** — a missing
+  credential, a browser that did not launch — has no step rows at all, so the
+  test would vanish from the payload and its open alert would expire instead
+  of escalating.
+
+*Its semantics.* It reports only the failures no step already reports, so one
+failure is never two events:
+
+- **`status`** is `0` when the latest run did not pass **and** none of its
+  top-level steps has a failing status (including when it has none); otherwise
+  `1`. A run that failed at a step leaves this row at `1` — the step row
+  carries the event.
+- **`duration_s`** is the whole run's duration (the transaction time).
+- **`error`** is the run's bounded error when this row is the one failing,
+  otherwise `null`.
+- **`run_id`, `test_name`, `last_run`, `http_error_count`,
+  `consecutive_failures`, `failure_url`, `event_text`** are built exactly as
+  for any other row (`event_text` from this row's `display_name`), with the
+  same keys and types.
+
+*No Dynamic Application change is needed.* An existing Dynamic Application
+discovers one additional index per test on its next discovery and applies the
+same collection objects and alert to it. A step deliberately titled
+`whole run` would normalise to the same `step_name`; `display_name` still tells
+the two apart, but avoid that title.
+
+This endpoint needs no session, so the configured public URL is visible to
+anyone who can reach it. That is accepted — it is the address users already
+type — and it is why `event_text` carries nothing beyond names and that URL.
+
+### `GET /api/runs/:runId/screenshot`
+
+The failure screenshot for a run, as `image/png`. **No authentication.** Returns
+`404 {"error": "No screenshot for this run"}` when the run passed, does not
+exist, or the file has been cleaned up. Cached for 24 hours (`immutable`).
+
+Screenshots are captured only on failure, live on the mounted `/data` volume,
+and are reconciled against the database during the daily 2 AM cleanup.
+
+---
+
+## Health
+
+### `GET /api/health`
+
+**No authentication.** Used by the Dockerfile `HEALTHCHECK`, and the fastest way
+to confirm which build is answering.
+
+```json
+{
+  "status": "ok",
+  "container_id": "synth-monitor-01",
+  "version": "0.7.1",
+  "build_sha": "b682e11",
+  "built_at": "2026-08-28T09:14:02Z",
+  "schema_version": 16,
+  "vault": "disabled",
+  "auth": "local",
+  "uptime": 84213.7,
+  "timestamp": "2026-09-01T14:32:10.412Z"
+}
+```
+
+`uptime` is seconds since process start.
+
+`schema_version`, `vault` and `auth` are here because on an air-gapped box each
+otherwise needs a log-grep, and startup logs rotate.
+
+`vault` carries the **startup probe's verdict**, not a configured/not-configured
+binary — the vault's likeliest wrong state is configured-but-silently-not-working,
+and a binary cannot express it:
+
+| Value | Meaning |
+|---|---|
+| `disabled` | No vault configured. The default |
+| `configured` | Configured, but the probe has not finished or no test declares coordinates yet |
+| `ok` | A real credential was retrieved. Network, TLS, AppID, Allowed Machines and safe permissions all work |
+| `unreachable` | The CCP could not be contacted. Usually a firewall rule on a first deployment |
+| `auth-rejected` | The CCP refused this application. Check `VAULT_APP_ID` and its Allowed Machines list |
+| `misconfigured` | Reached and authenticated, but the safe or object is wrong or not permitted |
+
+It is **posture only** and never the AppID, URL, Safe or Object — this endpoint
+is auth-exempt, so anything here is readable by an unauthenticated caller. The
+container log carries the full reason and the remediation.
+
+`auth` answers the same question for authentication, and for the same reason: a
+directory that is configured but unreachable is indistinguishable from a working
+one once the startup log has rotated.
+
+| Value | Meaning |
+|---|---|
+| `local` | Built-in accounts — no directory or provider configured. There is nothing external to probe, so this is also the working state |
+| `configured` | Configured, but the startup check has not finished. Not a claim that sign-in works |
+| `ok` | The identity source answered and everything the login path needs resolves |
+| `unreachable` | It could not be contacted. Nobody can sign in until it answers |
+| `auth-rejected` | It refused this application's own service credentials (LDAP) |
+| `misconfigured` | Reached, but what was configured does not resolve — usually the gating group or the membership strategy |
+
+**It deliberately does not say which directory METHOD is in use.** Naming the
+directory or the provider on an auth-exempt endpoint tells an unauthenticated
+caller what to attack, so the values above are method-agnostic between LDAP and
+OIDC and the strings `ldap` and `oidc` never appear here. Nothing about accounts
+appears either — no counts, and no flag for a monitor still in setup. The **Deployment** page in the web UI names the method, along
+with the same verdict — a page is not an auth-exempt endpoint.
+
+This is the intended first diagnostic on a deployment nobody can SSH into: one
+`curl -k https://<host>/api/health` distinguishes "working" from "broken, and
+here is which kind of broken".
+
+---
+
+### `GET /api/monitor/status`
+
+**No authentication.** Tester health, as distinct from target health: whether
+the monitor could run each test at all. See the SL1 integration section above
+for why this is exempt and what it deliberately exposes.
+
+```json
+{
+  "container_id": "synth-monitor-01",
+  "polled_at": "2026-09-02T15:05:57.246Z",
+  "tests": [
+    {
+      "test_name": "Checkout Transaction",
+      "monitor_state": "stale",
+      "detail": "overdue",
+      "last_run": "2026-09-01 15:05:57",
+      "seconds_since_last_run": 86400
+    },
+    {
+      "test_name": "Vaulted Login",
+      "monitor_state": "vault_unreachable",
+      "detail": "vault_fetch_failed",
+      "last_run": "2026-09-02 15:05:57",
+      "seconds_since_last_run": 0
+    }
+  ]
+}
+```
+
+**Takes no `?group=` parameter, deliberately.** The device is the container, and
+a group filter would let a test go silent by being mislabelled — a test dropped
+from every group would vanish from the health view, which is exactly the silence
+this endpoint exists to break. It always reports every test the container owns.
+
+`monitor_state` is one of:
+
+| State | Meaning |
+|---|---|
+| `ok` | Running to its own cadence; nothing wrong with the tester |
+| `stale` | Overdue against its own schedule — it should have run and did not |
+| `vault_unreachable` | Credentials could not be retrieved, so the target was **never exercised**. Not a target failure, and no run row exists |
+| `vault_cert_expiring` | The CyberArk client certificate is valid but close to expiry |
+
+`detail` says why, from a fixed vocabulary: `running_to_schedule`, `never_run`,
+`manual_only`, `disabled`, `unknown_schedule`, `overdue`, `vault_fetch_failed`,
+`cert_expires_soon`.
+
+Both vocabularies are fixed and never free text. This endpoint is auth-exempt,
+so anything in `detail` is readable by an unauthenticated caller — a raw
+CyberArk error would disclose Safe and Object names, the client's vault
+topology, to exactly that caller.
+
+Staleness is measured at **two of each test's own intervals**, not one fixed
+threshold: a five-minute test and a twelve-hour test are late at wildly
+different absolute ages. Tests that cannot be late — manual-only, disabled,
+never-run, or carrying a cron expression that cannot be parsed — report `ok`.
+Reporting them stale would train operators to mute the channel, and then the
+real signal is muted with it.
+
+Consumed by the Monitor Health Dynamic Application
+(`docs/sl1-monitor-health-app.yml`). Adoption is optional: nothing breaks if it
+is never imported.
+
+---
+
+## Tests
+
+A *test* is a definition: a name, a Playwright spec file, its groups, its cron
+schedule, and its flags. Runs are what the definition produces.
+
+### `GET /api/tests` — Viewer
+
+Every test definition. Returns an array of test rows.
+
+### `GET /api/tests/:name` — Viewer
+
+One test by name. `404` when it does not exist.
+
+`:name` is the test's name, URL-encoded — names contain spaces (`Checkout%20Transaction`).
+
+### `GET /api/tests/:name/runs` — Viewer
+
+Run history for a test, newest first.
+
+| Parameter | In | Default | Max |
+|---|---|---|---|
+| `limit` | query | 20 | 100 |
+| `offset` | query | 0 | — |
+
+```json
+{ "runs": [ ... ], "total": 1842, "limit": 20, "offset": 0 }
+```
+
+`total` is the unpaginated count, for building pagination.
+
+### `GET /api/tests/:name/runs/:runId/steps` — Viewer
+
+The steps of one run, plus any HTTP errors captured during it.
+
+```json
+{
+  "steps": [ ... ],
+  "httpErrors": [ ... ],
+  "screenshotUrl": "/api/runs/1842/screenshot"
+}
+```
+
+`screenshotUrl` is `null` when the run has no screenshot. Steps can nest —
+each carries a `parent_step_id` that is `null` at the top level.
+
+Each step's `error` is the bounded summary described under
+[`/api/results/latest`](#get-apiresultslatest). The full original text is a web
+UI affordance and is **not** in this payload, nor in
+`GET /api/tests/:name/runs` or `GET /api/runs/latest` — it would add up to
+16 KB per row to responses that return up to a hundred of them.
+
+### `GET /api/tests/:name/status` — no tier required
+
+Whether a run is currently in flight. Unrestricted deliberately: knowing whether
+a test is running is not privileged information.
+
+```json
+{ "running": true }
+```
+
+`404` when the test does not exist. Returns `running: false` when no scheduler
+is attached to the process.
+
+### `GET /api/tests/:name/export.csv` — Viewer
+
+The test's full run and step history as `text/csv`, streamed. Sends a
+`Content-Disposition` filename including the test name and today's date, and
+`Cache-Control: no-store` — an export is a point-in-time snapshot.
+
+A test with no runs returns the header row alone, not an empty body.
+Failures keep the JSON error shape; only success is CSV.
+
+The `error` column carries the bounded summary, as the JSON routes do. The
+column set is unchanged — nothing was added for the full text.
+
+### `POST /api/tests/:name/run` — **Operator**
+
+Trigger a run immediately, outside the schedule.
+
+| Status | Body | Meaning |
+|---|---|---|
+| 200 | `{"ok": true, "status": "started"}` | Run started. |
+| 409 | `{"error": "This test is already running.", "status": "already-running"}` | Normal answer, not a fault — poll `GET /api/tests/:name/status`. |
+| 404 | `{"error": "Test not found"}` | |
+| 422 | `{"error": "This test's definition does not name a runnable spec file."}` | |
+| 503 | `{"error": "The scheduler is not available."}` | No scheduler attached to this process. |
+
+### `POST /api/tests` — **Admin**
+
+Create a test definition. `201` on success.
+
+```json
+{
+  "name": "Checkout Transaction",
+  "file_path": "tests/example/checkout.spec.ts",
+  "groups": ["production", "us-east"],
+  "cron_schedule": "*/5 * * * *",
+  "enabled": true,
+  "ignore_https_errors": false,
+  "env_scope": ["TARGET_URL", "TEST_USER_PASSWORD"]
+}
+```
+
+`name` and `file_path` are required; the rest have defaults.
+
+**`file_path` must name a spec the service actually discovered** — a definition
+pointing at nothing is unconstructible, not merely detectable. Upload the spec
+first via `POST /api/specs` if it is not already on disk.
+
+**`env_scope` is the list of environment variable names this test is allowed to
+read**, and it is the only way a spec receives credentials. It cannot be
+inferred from the spec — specs resolve `process.env[name]` dynamically — so it
+has to be declared. A name listed here is passed whatever it is called, which
+also means a variable outside the legacy `TEST_`/`TARGET_` prefixes is
+delivered *only* if declared.
+
+Omitting `env_scope` here defaults it to `[]` — "this test needs no
+credentials" — never to unscoped. (Tests predating this field can be *unscoped*
+in the database, which passes every `TEST_`/`TARGET_` variable in the
+environment and logs a warning naming the test and the variables it exposed on
+every run. A test created through this route is never in that state.)
+
+Names are trimmed and de-duplicated. **Refused with `400`, nothing written:**
+- a name that is not a valid environment variable (`[A-Za-z_][A-Za-z0-9_]*`);
+- a name beginning `AUTH_` or `VAULT_`. Those families are the monitor's own secrets
+  (directory and OIDC credentials, the session key, the CyberArk client key), and a spec
+  is arbitrary code. The scheduler also withholds them at run time from a definition
+  that reached the database another way, and logs that it did.
+
+Other defaults: `groups` `[]`, `cron_schedule` `null` (manual), `enabled` true,
+`ignore_https_errors` false.
+
+```json
+{
+  "ok": true,
+  "name": "Checkout Transaction",
+  "nextRun": "14:35",
+  "schedule": "Every 5 minutes",
+  "env_not_set": [],
+  "warnings": []
+}
+```
+
+`warnings` is non-empty when the name equals no `test('…')` title in the spec file.
+Runs are recorded under the Playwright title and SL1 reads them by the registered name,
+so with a mismatch the file runs but neither the UI's test page nor SL1 ever shows a
+result for this name. It is advisory, like `env_not_set`, because the file may be edited
+next:
+
+```json
+"warnings": [{
+  "code": "name-matches-no-title",
+  "titles": ["Expenses Portal"],
+  "message": "No test in tests/expenses/portal.spec.ts is titled \"Expenses portal\". …"
+}]
+```
+
+No warning is given when there is nothing reliable to compare: a file that does not
+parse, or whose titles are not plain string literals.
+
+`env_not_set` lists declared names that are not set in this monitor's environment
+(names only, never values). It is advisory: the test is registered anyway, because the
+variable may be added to `.env` next. But it is usually a typo, which would otherwise
+surface as `Required env var … is not set` in the first failed run.
+
+`nextRun` is when it will first run — no restart is needed; the scheduler
+re-reads definitions on its sync interval. It is `null` when the test is
+disabled or has no schedule.
+
+| Status | Meaning |
+|---|---|
+| 400 | Missing name, unknown/undiscovered `file_path`, invalid cron expression (the expression is echoed back), or an invalid or reserved `env_scope` name (the name is echoed back). |
+| 409 | `A test named "..." already exists.` |
+
+### `DELETE /api/tests/:name` — **Admin**
+
+Delete a test and its run history. **Terminal — no retirement window, no undo.**
+
+Three things are true afterwards: SL1 stops seeing the test, its runs and steps
+are destroyed, and its cron history in Activity remains. Consider
+`GET /api/tests/:name/export.csv` first.
+
+```json
+{ "ok": true, "name": "Checkout Transaction", "runsDeleted": 1842, "screenshotsRemoved": 37, "tracesRemoved": 2 }
+```
+
+The purge runs in one transaction. On failure it returns
+`500 {"error": "Delete failed; nothing was removed."}` — the rollback means
+exactly that, nothing was half-deleted.
+
+### `PATCH /api/tests/:name/enabled` — **Operator**
+
+Pause or resume a test's schedule. Body `{"enabled": true}` (required boolean).
+Returns `{"ok": true, "enabled": true}`.
+
+### `PATCH /api/tests/:name/ignore-https-errors` — **Operator**
+
+Body `{"ignore_https_errors": true}` (required boolean). Returns
+`{"ok": true, "ignore_https_errors": true}`.
+
+Useful against a target serving an incomplete certificate chain — a defect
+browsers hide but containers and collectors do not.
+
+### `PATCH /api/tests/:name/documentation-url` — **Operator**
+
+Set or clear a runbook link shown on the test's page. Body
+`{"documentation_url": "https://wiki.example.com/runbooks/checkout"}`.
+
+`null` or `""` clears the link — that is a real answer, not a validation
+failure. Only `http` and `https` are accepted, and the URL must have a hostname;
+a rejected value returns `400` with the reason and the value echoed back, so it
+does not have to be retyped. The stored value is the parsed, normalised form.
+Returns `{"ok": true, "documentation_url": "..."}`.
+
+Note that `npm run seed` does **not** overwrite this field: seed owns the
+definition, the UI owns the annotation.
+
+### `PATCH /api/tests/:name/schedule` — **Admin**
+
+Change a test's cron schedule. Send **either** a preset id **or** a raw
+expression, never both.
+
+```json
+{ "preset": "m5" }
+```
+
+```json
+{ "expression": "0 */2 * * *" }
+```
+
+Preset ids: `m5`, `m10`, `m15`, `m20`, `m30`, `h1`, `h4`, `h12`, and `manual`
+(which clears the schedule). An empty-string or `null` `expression` also sets
+the test to manual.
+
+```json
+{
+  "ok": true,
+  "expression": "0 */2 * * *",
+  "label": "Every 2 hours",
+  "nextRun": "16:00",
+  "nextRunRelative": "in 28 minutes"
+}
+```
+
+| Status | Meaning |
+|---|---|
+| 400 | Both `preset` and `expression` sent, neither sent, unknown preset, or an invalid cron expression (echoed back rather than cleared). |
+| 404 | Test not found. |
+
+**Stored expressions are never rewritten.** Nothing parses a saved expression
+and re-serialises it, and preset matching is exact — an equivalent spelling
+deliberately does not match a preset. A schedule that matches no preset is shown
+raw. **Five minutes is the most frequent interval offered**, not the fastest
+representable: a synthetic transaction drives a real browser against a real
+application, so the interval is load on the monitored system too. Anything
+faster is still settable through a raw expression.
+
+### `PATCH /api/tests/:name/env-scope` — **Admin**
+
+Replace the variables a test may read. Same rules as `env_scope` on
+[`POST /api/tests`](#post-apitests--admin): names are trimmed and de-duplicated,
+and an invalid name or an `AUTH_*`/`VAULT_*` name is refused with nothing
+written.
+
+```json
+{ "env_scope": ["SL1_URL", "SL1_USER", "SL1_PASSWORD"] }
+```
+
+```json
+{ "ok": true, "env_scope": ["SL1_URL", "SL1_USER", "SL1_PASSWORD"], "env_not_set": [] }
+```
+
+`[]` means "needs no credentials". **`null` is refused**: it is the legacy
+*unscoped* state, which passes every `TEST_`/`TARGET_` variable, and nothing
+creates it on purpose. This is the route that scopes an old unscoped test.
+
+| Status | Meaning |
+|---|---|
+| 400 | `env_scope` missing or not an array, an invalid name, or a reserved name. Nothing written. |
+| 404 | Test not found. |
+
+### `PATCH /api/tests/:name/groups` — **Admin**
+
+Replace a test's groups — which `?group=` the SL1 endpoint finds it under.
+Trimmed, blanks dropped, de-duplicated.
+
+```json
+{ "groups": ["skylar-one-journey"] }
+```
+
+Returns `{ "ok": true, "groups": [...] }`; `400` if `groups` is not an array,
+`404` for an unknown test. **A group is part of the SL1 contract:** moving a test
+to another group moves it to another Virtual Device's poll, and the old device
+stops seeing it.
+
+### `PATCH /api/tests/:name/file-path` — **Admin**
+
+Point a test at a different spec file — the same check as on create: it must
+be a file discovery found under the tests directory.
+
+```json
+{ "file_path": "tests/skylar-one/journey.spec.ts" }
+```
+
+Returns `{ "ok": true, "file_path": "...", "warnings": [] }`; `400` (path echoed)
+for a file that is not there, `404` for an unknown test. `warnings` is the same
+name-and-title check as on create: non-empty when the new file has no test titled
+with this test's name.
+
+**What these three have in common.** Each updates the row in place, so the
+test's run history, its name, its SL1 indexes and its start offset are all
+unchanged — the alternative was `DELETE` and re-create, which destroys history.
+The scheduler reads the row when a run fires, so a change applies from the next
+run with no reschedule. Each change is written to the audit history. There is no
+rename: a new name is a new SL1 index and a new start slot, so it is a new test.
+
+### `GET /api/tests/:name/audit` — **Admin**
+
+The definitional change history of one test: who changed what, when.
+
+| Parameter | In | Default | Max |
+|---|---|---|---|
+| `limit` | query | 50 | 200 |
+
+Returns an array. **Not `404` for an unknown test** — history outlives the
+definition, so a deleted test still has a story to tell.
+
+---
+
+## Specs
+
+### `POST /api/specs` — **Admin**
+
+Upload a Playwright spec file. JSON rather than multipart: a spec is UTF-8 text.
+
+`filename` is relative to the tests directory (`checkout.spec.ts` is stored as
+`tests/checkout.spec.ts`) and must end in `.spec.ts`.
+
+```json
+{
+  "filename": "checkout.spec.ts",
+  "content": "import { test } from '@playwright/test';\n...",
+  "acknowledged": ["no-test-step"]
+}
+```
+
+A spec is code that runs inside the monitor with access to its database, so
+uploading one is equivalent to Admin access — which is why the route is Admin.
+
+Validation is layered, and the layers have different authority. **Structural
+errors block** with `422` and nothing is written — the body carries an `errors`
+array alongside `error`. **Quality findings never block**: the upload succeeds
+and they come back in `findings`. Sending their ids in `acknowledged` does not
+change the outcome; it records in the audit trail that they were seen and
+accepted. Being wrong about a legitimate edge case is worse than a warning
+someone clicks past.
+
+```json
+{
+  "ok": true,
+  "filePath": "tests/uploaded/checkout.spec.ts",
+  "testNames": ["Checkout Transaction"],
+  "findings": [],
+  "playwright": { ... }
+}
+```
+
+`playwright` is what `playwright --list` reports for the stored file. It runs
+*after* acceptance and is not validation — `--list` executes module-level code,
+so it cannot gate anything.
+
+| Status | Meaning |
+|---|---|
+| 201 | Accepted and written. |
+| 400 | Missing filename/content, an absolute path, a name that is not a path under `tests/` ending in `.spec.ts`, or one resolving outside the tests directory. |
+| 403 | Not an Admin. |
+| 409 | That spec already exists — upload cannot replace a spec already on the container. |
+| 413 | Body over the size limit (the message names it in KB). |
+| 422 | Not a usable Playwright spec. Body carries `errors` with the details; nothing was written. |
+| 500 | The file could not be written. |
+
+---
+
+## Users
+
+Every route here is **Admin** except `GET /api/users/me`, and every deployment
+has them. The Users page (`/ui/admin/users`) is built on them.
+
+**Account actions are JSON-only.** `POST /api/users`,
+`POST /api/users/:guid/reset-password`, `…/disable`, `…/enable` and
+`DELETE /api/users/:guid` refuse any `Content-Type` but `application/json`
+(`415`) and any body that is not a JSON object (`400`; send `{}` when there are
+no fields). A cross-site form cannot send `application/json` without a
+preflight, so this is their cross-site request defense. The tier check runs
+first, so a non-Admin gets `403` whatever they send — an unparseable body
+(an unknown `Content-Type`, empty or malformed JSON) included. Every `4xx` from
+`/api/users*` has the `{"error": "…"}` shape.
+
+**Common refusals** on the account actions: `401` without a session, `403
+{"error": "Insufficient permissions"}` below Admin, `404 {"error": "User not
+found"}` for an unknown `:guid`, `409` when the action would leave no Admin who
+can sign in under the current identity source. Acting on yourself is refused
+with `403` for disable, delete, reset and role changes.
+
+Every change is recorded in the account history (who, to whom, what, when),
+which data retention never prunes.
+
+### `GET /api/users` — **Admin**
+
+Every known user.
+
+```json
+[
+  {
+    "ad_guid": "a3f1...9c",
+    "username": "jdoe",
+    "role": "operator",
+    "kind": "directory",
+    "state": "active",
+    "disabled": false,
+    "must_change_password": false,
+    "temp_password_expires_at": null,
+    "created_at": "2026-06-14 09:22:41",
+    "last_sign_in_at": "2026-09-01 08:03:12"
+  }
+]
+```
+
+`kind` is where the person signs in: `local` (a built-in account),
+`directory` (LDAP) or `oidc`. `state` is what the Users page shows, most
+consequential first: `disabled`, then — for built-in accounts only —
+`suspended` (too many failed sign-ins), `expired` (the temporary password
+lapsed unused), `awaiting` (holds a temporary password), else `active`. A
+directory or SSO user is only ever `active` or `disabled`.
+`temp_password_expires_at` is a UTC SQLite timestamp, or `null`.
+
+`ad_guid` is the stable identity key, namespaced by the source that produced it:
+`local:<username>` for a built-in account, the hex-encoded `objectGUID` for an
+Active Directory user (as above), `<attr>:<value>` for another LDAP identity
+attribute, and `oidc:<issuer>:<sub>` for an OIDC user — for Salesforce,
+roughly `oidc:https://acme.my.salesforce.com:https://login.salesforce.com/id/00D…/005…`,
+about 113 characters. A directory key is never the username or email: those are
+renameable, and keying on them would silently make a renamed user a brand-new
+Viewer. Built-in usernames cannot be renamed. Under OIDC `username` is the
+email address the provider returned. Use `ad_guid` as `:guid` below,
+**percent-encoded** — keys contain `:` and, under OIDC, `/`.
+
+Records persist when a user loses directory access, so this list accumulates
+people who can no longer sign in; `last_sign_in_at` is how you tell a current
+colleague from a record left behind. No response ever carries a password hash.
+
+### `GET /api/users/audit` — **Admin**
+
+The account history, newest first: setup, every create, role change, reset, password
+change, disable, enable, delete, break-glass sign-in and CLI action.
+
+```json
+{
+  "entries": [
+    {
+      "id": 42,
+      "event": "role-changed",
+      "actor_key": "local:admin",
+      "actor_username": "admin",
+      "target_key": "local:eric",
+      "target_username": "eric",
+      "detail": "viewer → operator",
+      "created_at": "2026-10-08 14:05:11"
+    }
+  ],
+  "next_before": 42
+}
+```
+
+`limit` (1–200, default 50) and `before` (an `id`) page it: pass `next_before`
+as `before` for the next page. `next_before` is `null` once a page comes back
+short. Anything else in either parameter is `400`. `actor_key` is `null` for
+the recovery CLI (`actor_username` `cli`), and `target_key` is `null` for an
+event with no target.
+
+### `POST /api/users` — **Admin**, built-in accounts only
+
+Create a built-in account with a temporary password.
+
+```json
+{ "username": "alice", "role": "operator" }
+```
+
+`username` is trimmed, lower-cased and normalized; it must then be 1–64 of
+`a-z`, `0-9`, `.`, `_`, `-`, and `cli` is reserved. Returns `201`:
+
+```json
+{
+  "ad_guid": "local:alice",
+  "username": "alice",
+  "role": "operator",
+  "temporaryPassword": "k7m2-9xqd-…",
+  "expiresAt": "2026-10-09T14:32:00.000Z"
+}
+```
+
+with `Cache-Control: no-store`. **This response is the only copy of the
+temporary password**; it is never logged. It expires after 24 hours, and the
+user must choose their own password at first sign-in.
+
+| Status | Meaning |
+|---|---|
+| 201 | Created; the body above |
+| 400 | Username or role refused. The body carries `field` (`username` or `role`) beside `error` |
+| 403 | Under LDAP or OIDC: people sign in through the directory, and break-glass Admins are created from the container (the message gives the command) |
+| 409 | A built-in account with that username exists (`field: "username"`) |
+| 415 | Not `application/json` |
+
+### `POST /api/users/:guid/reset-password` — **Admin**
+
+A new temporary password for a built-in account. Body `{}`. It also enables a
+disabled account, clears its failed sign-ins (lifting a suspension), and ends
+every session it holds. Returns `200` with the same shape and `Cache-Control:
+no-store` as create.
+
+| Status | Meaning |
+|---|---|
+| 200 | Reset; the temporary password is in the body |
+| 400 | Not a built-in account: its password lives in the directory or provider |
+| 403 | Your own account (use `/account/password`), or any built-in account under LDAP or OIDC — under a directory a built-in account is break-glass, reset from the container, and the message gives the command |
+
+### `POST /api/users/:guid/disable`, `POST /api/users/:guid/enable` — **Admin**
+
+Body `{}`. Any kind of account. Disabling ends the account's sessions on their
+next request and refuses sign-in until it is enabled; for a directory or SSO
+user it is the revocation. Disabling or enabling an account already in that
+state changes and records nothing. Returns
+`{"ad_guid": "…", "username": "…", "disabled": true|false}`.
+
+| Status | Meaning |
+|---|---|
+| 403 | Disabling yourself; or enabling any built-in account under LDAP or OIDC, which is done from the container (the message gives the command) |
+| 409 | Disabling the last Admin who can sign in |
+
+### `DELETE /api/users/:guid` — **Admin**
+
+Body `{}`. Removes the record, and with it the account's sessions. A deleted
+built-in account is gone. **A deleted directory or SSO user can sign in again,
+as a Viewer**, while their directory still admits them — disable them to
+revoke access. Returns `{"ad_guid": "…", "username": "…", "deleted": true}`.
+
+| Status | Meaning |
+|---|---|
+| 403 | Deleting yourself |
+| 409 | Deleting the last Admin who can sign in |
+
+### `PATCH /api/users/:guid/role` — **Admin**
+
+```json
+{ "role": "operator" }
+```
+
+Valid roles: `viewer`, `operator`, `admin`. Returns the updated record. A real
+change is recorded in the account history.
+
+| Status | Meaning |
+|---|---|
+| 400 | Invalid role (the message lists the valid ones). |
+| 403 | You cannot change your own role — prevents self-lockout and removes self-elevation as a path. Or, under LDAP or OIDC, raising a built-in account's role: break-glass Admins are created from the container (the message gives the command), and lowering one is allowed. |
+| 404 | User not found. |
+| 409 | Cannot demote the last remaining administrator who can sign in. |
+
+**Takes effect on that user's next request**: the role is read from the
+database on every request, never carried on the session cookie. Under LDAP or
+OIDC, demoting a built-in Admin also ends their session, since only Admins may
+sign in as break-glass.
+
+**`:guid` must be percent-encoded.** A bare-hex AD key is unaffected, but an
+OIDC key contains `:` and `/`; sent raw it is split into path segments and the
+route answers 404. The Users page encodes it already; a script must too
+(`encodeURIComponent` in JavaScript, `--data-urlencode` or `jq -sRr @uri` in a
+shell). Keys up to 500 decoded characters are accepted.
+
+From a browser already signed in as an Admin:
+
+```js
+await fetch(`/api/users/${encodeURIComponent(adGuid)}/role`, {
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ role: 'operator' }),
+});
+```
+
+### `GET /api/users/me` — **Viewer**
+
+```json
+{ "guid": "a3f1...9c", "username": "jdoe", "role": "operator", "kind": "directory", "must_change_password": false }
+```
+
+Answers during a forced password change too, so a script told `403 Password
+change required` elsewhere can confirm why.
+
+---
+
+## Runs and logs
+
+### `GET /api/runs/latest` — Viewer
+
+The most recent run of every test — what the Overview page is built from.
+Returns an array.
+
+### `GET /api/runs/:runId/trace` — **Operator**
+
+The kept Playwright trace for a failed run, as `application/zip`, for opening
+with `npx playwright show-trace <file>`. Served with
+`Content-Disposition: attachment; filename="<test-slug>-run-<id>-trace.zip"`
+and `Cache-Control: private, no-store`.
+
+**A trace is credential-bearing and unredacted** — it holds the values the test
+typed, request and response bodies, and the monitored application's cookies and
+`Authorization` headers — so unlike the screenshot it is **not** exempt from
+sign-in, and it also refuses cross-site initiators:
+
+| Caller | Response |
+|---|---|
+| No session | `401` JSON, or a `302` to `/login?next=` for an HTML request |
+| Viewer | `403 {"error": "Insufficient permissions"}` |
+| Operator session whose **current** database role is below Operator | `403` — as on every route, the role is read on each request |
+| `Sec-Fetch-Site: cross-site` | `403` (an absent header is allowed, for non-browser clients) |
+| Operator or Admin | `200` |
+
+Returns `404 {"error": "No trace for this run"}` when the run does not exist,
+kept no trace, or the file is gone. Only two traces per test are kept: the
+first and the latest failure of its most recent outage. Every served download
+is logged at `warn` with `user`, `runId` and `test` fields.
+
+### `GET /api/logs` — Viewer
+
+The cron execution audit trail, newest first.
+
+| Parameter | In | Default | Max |
+|---|---|---|---|
+| `limit` | query | 50 | 100 |
+| `offset` | query | 0 | — |
+
+Returns an array.
+
+---
+
+## Web UI
+
+Server-rendered HTML, not part of the machine-consumable API. Listed so the
+route surface is complete.
+
+| Path | Page |
+|---|---|
+| `GET /ui` | Overview — what needs attention |
+| `GET /ui/tests` | The full test inventory |
+| `GET /ui/failures` | Failures across all tests |
+| `GET /ui/activity` | The cron audit trail |
+| `GET /ui/admin/users` | User management: create, reset, disable, enable, delete, roles (Admin) |
+| `GET /ui/posture` | Deployment: what this monitor is configured to do, the identity source and its break-glass Admins (any signed-in user; break-glass activity Admin only) |
+| `GET /ui/tests/:name` | Test detail |
+| `GET /ui/tests/:name/:tab` | Test detail tab — `runs`, `steps`, `failures`, `schedule` |
+| `GET /login`, `GET /logout`, `POST /logout` | Session (every method). Sign-out ends the session in that browser only |
+| `POST /login` | Built-in or LDAP sign-in (404 under OIDC) |
+| `POST /login/local` | Break-glass sign-in for built-in Admins (LDAP and OIDC only; 404 under built-in accounts) |
+| `GET /login/oidc`, `GET /login/oidc/callback` | OIDC sign-in: start, and the provider's return (404 otherwise) |
+| `GET /setup`, `POST /setup` | Claim a monitor that has no Admin, with the one-time code from its log |
+| `GET /account/password`, `POST /account/password` | Change your own password; forced while you hold a temporary one (built-in accounts) |
+
+All UI pages accept `?group=` to filter to one group. The filter lives only in
+the URL, never in the session, so a filtered view is bookmarkable. An unknown
+group renders all groups with a notice rather than an empty table.
+
+---
+
+## Quick reference
+
+| Method | Path | Tier |
+|---|---|---|
+| GET | `/api/health` | none |
+| GET | `/api/results/latest?group=` | none |
+| GET | `/api/runs/:runId/screenshot` | none |
+| GET | `/api/runs/:runId/trace` | **Operator** |
+| GET | `/api/monitor/status` | none |
+| GET | `/api/tests` | Viewer |
+| GET | `/api/tests/:name` | Viewer |
+| GET | `/api/tests/:name/runs` | Viewer |
+| GET | `/api/tests/:name/runs/:runId/steps` | Viewer |
+| GET | `/api/tests/:name/status` | none |
+| GET | `/api/tests/:name/export.csv` | Viewer |
+| GET | `/api/tests/:name/audit` | **Admin** |
+| POST | `/api/tests` | **Admin** |
+| POST | `/api/tests/:name/run` | **Operator** |
+| DELETE | `/api/tests/:name` | **Admin** |
+| PATCH | `/api/tests/:name/enabled` | **Operator** |
+| PATCH | `/api/tests/:name/ignore-https-errors` | **Operator** |
+| PATCH | `/api/tests/:name/documentation-url` | **Operator** |
+| PATCH | `/api/tests/:name/schedule` | **Admin** |
+| PATCH | `/api/tests/:name/env-scope` | **Admin** |
+| PATCH | `/api/tests/:name/groups` | **Admin** |
+| PATCH | `/api/tests/:name/file-path` | **Admin** |
+| POST | `/api/specs` | **Admin** |
+| GET | `/api/users` | **Admin** |
+| GET | `/api/users/audit` | **Admin** |
+| POST | `/api/users` | **Admin** |
+| PATCH | `/api/users/:guid/role` | **Admin** |
+| POST | `/api/users/:guid/reset-password` | **Admin** |
+| POST | `/api/users/:guid/disable` | **Admin** |
+| POST | `/api/users/:guid/enable` | **Admin** |
+| DELETE | `/api/users/:guid` | **Admin** |
+| GET | `/api/users/me` | Viewer |
+| GET | `/api/runs/latest` | Viewer |
+| GET | `/api/logs` | Viewer |
+
+"Viewer" means any signed-in user. Every deployment requires sign-in: only the
+paths listed under [Paths reachable without a session](#paths-reachable-without-a-session)
+answer without one. `GET /api/tests/:name/status` is marked "none" because any
+signed-in user may call it, but it still needs a session.
+
+---
+
+## Examples
+
+```bash
+# Health, and which build is answering
+curl -s https://monitor.example.com/api/health | jq
+
+# What SL1 sees for a group
+curl -s 'https://monitor.example.com/api/results/latest?group=production' | jq
+
+# Sign in and keep the session cookie (built-in accounts or LDAP; OIDC is a
+# browser flow with no password endpoint — sign in through the browser instead)
+curl -s -c jar.txt -X POST https://monitor.example.com/login \
+  --data-urlencode 'username=jdoe' --data-urlencode 'password=...'
+
+# List tests using that session
+curl -s -b jar.txt https://monitor.example.com/api/tests | jq
+
+# Run a test now (Operator)
+curl -s -b jar.txt -X POST \
+  'https://monitor.example.com/api/tests/Checkout%20Transaction/run' | jq
+
+# Pause a test (Operator)
+curl -s -b jar.txt -X PATCH \
+  'https://monitor.example.com/api/tests/Checkout%20Transaction/enabled' \
+  -H 'Content-Type: application/json' -d '{"enabled": false}' | jq
+
+# Create a built-in account (Admin); the temporary password is in the response, once
+curl -s -b jar.txt -X POST https://monitor.example.com/api/users \
+  -H 'Content-Type: application/json' -d '{"username": "alice", "role": "viewer"}' | jq
+
+# Disable it (Admin); its sessions end on their next request
+curl -s -b jar.txt -X POST https://monitor.example.com/api/users/local%3Aalice/disable \
+  -H 'Content-Type: application/json' -d '{}' | jq
+
+# Export a test's history before deleting it
+curl -s -b jar.txt -OJ \
+  'https://monitor.example.com/api/tests/Checkout%20Transaction/export.csv'
+```

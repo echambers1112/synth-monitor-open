@@ -1,0 +1,298 @@
+# SL1 Dynamic Application — Monitor Health (Snippet Configuration)
+#
+# The CONSUMER for GET /api/monitor/status. This is a Configuration Dynamic
+# Application, not a Performance one: the values are states, not measurements.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# The monitor has never been able to say "I could not test" as distinct from
+# "the target is broken". Those are different faults with different owners: a
+# target failure pages the application owner, a tester failure pages whoever
+# operates the monitor. Reporting the second as the first sends the wrong team
+# to the wrong system — and reporting it as healthy is worse, because the
+# monitor goes quiet and nothing says so.
+#
+# `seconds_since_last_run` was the first value in this category and shipped
+# with no consumer at all (#29). This file is the consumer, so the channel is
+# settled once rather than repeated.
+#
+# ─── Why Configuration and not Performance ──────────────────────
+#
+# The existing DA (sl1-dynamic-app.yml) collects durations and pass/fail — real
+# numbers that belong on a graph. `monitor_state` is a string from a fixed
+# vocabulary. Charting it would be meaningless; what you want is the current
+# value, its change history, and an alert when it becomes a specific string.
+# That is what a Configuration DA gives you.
+#
+# Issue #98 asked for a Gauge and a threshold on `seconds_since_last_run`. That
+# was the wrong shape and this supersedes it: staleness is a STATE, and a raw
+# seconds counter cannot express "overdue against its own cadence" when every
+# test has a different cadence. A test on */5 and a test on @daily are both
+# healthy at 4 minutes; only one of them is healthy at 6 hours. The API does
+# that arithmetic per test and reports the conclusion.
+#
+# ─── Setup ──────────────────────────────────────────────────────
+#
+# Shipped in the Synthetic Monitor PowerPack (v0.5) as
+# "Synth Monitor: Monitor Health". Import the PowerPack rather than building
+# it (docs/manual/04-connecting-skylar-one.md). This file is the readable
+# source of truth for what it contains.
+#
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml
+#   Align to:               ONE virtual device per monitor ("Synthetic Tester"),
+#                           with the same Basic/Snippet credential as the
+#                           group devices. The credential supplies host and
+#                           port; the objects below request only the path.
+#
+# ─── IMPORTANT: align to the container, not to a test group ─────
+#
+# The existing results DA aligns to Virtual Devices representing test GROUPS,
+# and one container can feed several of them. This one is different: it takes
+# NO ?group= parameter and reports every test the container owns.
+#
+# That is deliberate, and it is the point of the endpoint. A group filter would
+# let a test go silent by being mislabelled — a test dropped from every group
+# would simply vanish from the health view, which is exactly the silence this
+# channel exists to break. So: one Virtual Device per container, aligned to
+# this DA.
+#
+# A virtual device is a container for DATA, not a topological parent. Aligning
+# the container's health here does not make the group devices its children and
+# no tree appears in the UI. That relationship is conceptual unless you use
+# Dynamic Component Mapping, which this does not.
+
+# ─── Collection Object 1: Monitor State ─────────────────────────
+#
+#   Object Name: Monitor State
+#   Class Type:  Config Character [10]
+#   Group:       1
+#
+# Class Type matters. `Config Enum [11]` is NUMERIC and would need you to edit
+# an Enum Values mapping every time the state list grows; `Config Character
+# [10]` takes these strings verbatim. The API's state list is deliberately
+# extensible — `vault_unreachable` and `vault_cert_expiring` arrive with the
+# CyberArk work — and a new state must need no change on this side.
+
+low_code:
+  version: 2
+  steps:
+    # No ?group= — see the alignment note above.
+    - http:
+        uri: "/api/monitor/status"
+        verify: false
+
+    - json
+
+    # One row per test, indexed by test name.
+    - jmespath:
+        value: "tests[].{_index: test_name, _value: monitor_state}"
+        index: true
+
+# ─── Collection Object 2: Monitor Detail ────────────────────────
+#
+#   Object Name: Monitor Detail
+#   Class Type:  Config Character [10]
+#   Group:       1
+#
+# The state says WHAT; the detail says WHY. `ok` covers a test running to
+# schedule, a test that has never run, and a manual-only test — all healthy,
+# for visibly different reasons. Without this an operator sees `ok` and cannot
+# tell a working monitor from one nobody has ever triggered.
+#
+# The _index MUST match Object 1's (test_name) so SL1 pairs them per test.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "tests[].{_index: test_name, _value: detail}"
+#         index: true
+
+# ─── Collection Object 3: Test Name ─────────────────────────────
+#
+#   Object Name: Test Name
+#   Class Type:  Config Character [10]
+#   Group:       1
+#
+# The index is already the test name, so this maps it to itself. The alerts
+# use it as their label (%L), so every tester event names its test.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "tests[].{_index: test_name, _value: test_name}"
+#         index: true
+
+# ─── Collection Object 4: Seconds Since Last Run ────────────────
+#
+#   Object Name: Seconds Since Last Run
+#   Class Type:  Config Numeric [15]
+#   Group:       1
+#
+# Context for a stale test: how long ago it last ran. Not alerted on; the
+# monitor's own `stale` judgment (two of the test's intervals) is.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "tests[].{_index: test_name, _value: seconds_since_last_run}"
+#         index: true
+
+# ─── Validated output ───────────────────────────────────────────
+#
+# All three expressions above were run against a real payload from
+# GET /api/monitor/status, not composed by hand. Object 1 returns:
+#
+#   Checkout Transaction  ->  stale
+#   Vaulted Login         ->  vault_unreachable
+#
+# and Object 2, for the same poll:
+#
+#   Checkout Transaction  ->  overdue
+#   Vaulted Login         ->  vault_fetch_failed
+#
+# The full response shape:
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-09-02T15:05:57.246Z",
+#     "tests": [
+#       {
+#         "test_name": "Checkout Transaction",
+#         "monitor_state": "stale",
+#         "detail": "overdue",
+#         "last_run": "2026-09-01 15:05:57",
+#         "seconds_since_last_run": 86400
+#       }
+#     ]
+#   }
+#
+# ─── The state vocabulary ───────────────────────────────────────
+#
+# Defined in src/ui/monitor-health.ts and asserted by the test suite, so that
+# adding one is a deliberate edit rather than a side effect.
+#
+#   ok                   Running to its own cadence; nothing wrong with the tester.
+#   stale                Overdue against its own schedule — it should have run and did not.
+#   vault_unreachable    Credentials could not be retrieved, so the target was
+#                        NEVER EXERCISED. Not a target failure. No run row exists.
+#   vault_cert_expiring  The CyberArk client certificate is valid but close to expiry.
+#
+# The two vault states are inert until the CyberArk work is deployed. They
+# appear here now so that importing this DA once is enough — when retrieval
+# lands, the new states flow through with no SL1-side change.
+#
+# Detail codes, paired with the state:
+#
+#   running_to_schedule  ok                   Healthy and on cadence.
+#   never_run            ok                   Defined but never triggered.
+#   manual_only          ok                   No cron schedule. Cannot be late.
+#   disabled             ok                   Scheduling is switched off. Cannot be late.
+#   unknown_schedule     ok                   The cron expression could not be phrased or
+#                                             matched, so no cadence can be derived. Reported
+#                                             healthy rather than guessed at — see below.
+#   overdue              stale                Past its expected next run by a margin.
+#   vault_fetch_failed   vault_unreachable    The fetch failed; see the container logs.
+#   cert_expires_soon    vault_cert_expiring  Renew the client certificate.
+#
+# Detail is a FIXED vocabulary, never free text, and deliberately so: this
+# endpoint is auth-exempt because SL1 must poll it without credentials, so
+# anything here is readable by an unauthenticated caller. A raw CyberArk error
+# would disclose Safe and Object names — the client's vault topology — to
+# exactly that caller.
+#
+# ─── Why manual and disabled tests report `ok` ──────────────────
+#
+# Neither can be late against a cadence it does not have, and a never-run test
+# has no cadence history to be late against. Reporting them stale would train
+# operators to mute this channel — and then the real signal is muted too.
+#
+# `unknown_schedule` is the same judgment applied to an unparseable cron
+# expression: with no derivable cadence there is no honest way to say the test
+# is overdue, and a confident wrong answer is worse than none because it is
+# believed. It reports `ok` with a detail that says the schedule is the thing
+# that could not be read.
+#
+# Staleness is measured at TWO of the test's own intervals, not one fixed
+# threshold: a five-minute test and a twelve-hour test are late at wildly
+# different absolute ages. One interval would alert on the normal case, since a
+# run takes real time and a scheduled fire can land just after a poll.
+
+# ─── Alerting ───────────────────────────────────────────────────
+#
+# Use an ALERT FORMULA, not Change Alerting on its own.
+#
+# Change Alerting does not fire on a value's FIRST appearance. A newly
+# discovered test that arrives already in `vault_unreachable` has no previous
+# value to differ from, so it would be silent, which is precisely the case this
+# channel exists to catch.
+#
+# VERIFIED on SL1 12.5.5 (2026-10-01): SL1 substitutes a Config Character value
+# into the formula UNQUOTED. `result(o_<state>, ...) == 'stale'` therefore
+# becomes `result(ok, ...)`: a NameError, visible only in Run Now's debug log,
+# and on scheduled polls the alert silently never fires. QUOTE THE
+# PLACEHOLDER. Substitution also happens inside quotes:
+#
+#   Synth tester: test stale                  Maintain State: Yes
+#     Formula:  result('o_<monitor_state>', label='o_<test_name>') == 'stale'
+#     Message:  Synthetic tester: %L is stale - overdue against its own schedule
+#
+#   Synth tester: vault unreachable           Maintain State: Yes
+#     Formula:  result('o_<monitor_state>', label='o_<test_name>') == 'vault_unreachable'
+#     Message:  Synthetic tester: %L could not retrieve its credentials from the vault, so the target was not tested
+#
+#   Synth tester: test back on schedule       Maintain State: No
+#     Formula:  result('o_<monitor_state>', label='o_<test_name>') != 'stale' and active(a_<test stale>)
+#
+#   Synth tester: vault reachable again       Maintain State: No
+#     Formula:  result('o_<monitor_state>', label='o_<test_name>') != 'vault_unreachable' and active(a_<vault unreachable>)
+#
+# A test name containing a single quote would break the quoted form. Avoid
+# quotes in test names.
+#
+# Event policies (all message %M):
+#
+#   Synth tester: test stale             Major    expiry 30 min
+#   Synth tester: vault unreachable      Major    expiry 30 min
+#   Synth tester: test back on schedule  Healthy  auto-clears "test stale"
+#   Synth tester: vault reachable again  Healthy  auto-clears "vault unreachable"
+#
+# `vault_cert_expiring` has no alert in PowerPack v0.5. Add one (Minor) if you
+# run CyberArk with client certificates.
+#
+# Proven end to end on 2026-10-01: with the stale formula temporarily set to
+# == 'ok', one scheduled poll raised a Major per test naming the test, and the
+# poll after the revert cleared all of them through the recovery policy.
+#
+# ─── Severity rationale ─────────────────────────────────────────
+#
+# Both are Major. `vault_unreachable` is certain: the target was definitely not
+# tested. `stale` is a strong inference (a long run or a restart can produce it
+# briefly). But it is measured at two of the test's own intervals, so by the
+# time it fires, monitoring of that test has genuinely stopped. A silent
+# monitor reads as a healthy application, which is the worst outcome this
+# channel exists to prevent.
+#
+# ─── Adoption is optional ───────────────────────────────────────
+#
+# Nothing breaks if this DA is never imported. GET /api/results/latest — the
+# existing SL1 contract — is untouched by this work: same URL, same payload,
+# same behaviour. This is an additional endpoint with an additional consumer,
+# and it can be adopted on the client's own schedule.

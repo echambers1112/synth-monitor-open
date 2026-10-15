@@ -1,0 +1,80 @@
+services:
+  # TLS reverse proxy — terminates HTTPS and forwards to monitor
+  nginx:
+    build: nginx/
+    ports:
+      - "443:443"
+    depends_on:
+      - monitor
+    restart: unless-stopped
+
+  # Production: API server + scheduler + headless test runner
+  monitor:
+    build:
+      context: .
+      target: production
+    # node as PID 1 doesn't reap orphaned Chromium processes — after enough
+    # runs the leaked headless_shell zombies exhaust the cgroup task count and
+    # every new Playwright worker SIGABRTs (uv_thread_create fails).
+    # init:true runs tini as PID 1 to reap them; pids_limit is a backstop.
+    init: true
+    pids_limit: 400
+    env_file: .env
+    expose:
+      - "8000"
+    volumes:
+      - ./data:/data
+      - ./tests:/app/tests
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - DB_PATH=/data/synth-monitor.db
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    restart: unless-stopped
+
+  # Debug: VNC on :6080 for headed browser + dev server with watch
+  debug:
+    build:
+      context: .
+      target: debug
+    env_file:
+      - path: .env
+        required: false
+    # Host-only by default. This service serves the app over plain HTTP,
+    # bypassing nginx, and noVNC with a static password baked into the image
+    # — so reaching it from another machine is a deliberate choice: set
+    # DEBUG_BIND_ADDRESS (in .env or the shell) to 0.0.0.0 or one interface.
+    # From a remote box, prefer an SSH tunnel instead:
+    #   ssh -L 8000:localhost:8000 -L 6080:localhost:6080 <box>
+    ports:
+      - "${DEBUG_BIND_ADDRESS:-127.0.0.1}:8000:8000"
+      - "${DEBUG_BIND_ADDRESS:-127.0.0.1}:6080:6080"
+    volumes:
+      - ./data:/data
+      - ./tests:/app/tests
+      - ./src:/app/src
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - DB_PATH=/data/synth-monitor.db
+      - LOG_LEVEL=debug
+      - INTERACTIVE=true
+      - DISPLAY=:99
+    stdin_open: true
+    tty: true
+    command: ["/app/scripts/start-debug.sh"]
+
+  # Shell: maintenance access
+  shell:
+    build:
+      context: .
+      target: debug
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data
+      - ./tests:/app/tests
+    environment:
+      - DB_PATH=/data/synth-monitor.db
+    entrypoint: /bin/bash
+    stdin_open: true
+    tty: true

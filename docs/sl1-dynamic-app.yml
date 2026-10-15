@@ -1,0 +1,133 @@
+# SL1 Dynamic Application: "Synth Monitor: Steps" (Snippet Performance)
+#
+# The readable source of truth for the Steps Dynamic Application shipped in the
+# Synthetic Monitor PowerPack (v0.5). You do not need to build this by hand:
+# import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
+# exists so the definition can be reviewed and diffed, and rebuilt if needed.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Steps
+#   Type:                   Snippet Performance [14]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                "Default Snippet" (below), Required - Stop Collection
+#
+# Type 14 with the Default Snippet, NOT "Snippet Framework Performance" [28]:
+# on SL1 12.5.5 the type-28 runner is incompatible with Low-code Tools v104
+# ("Got unexpected extra argument").
+#
+# ─── Where the host comes from ──────────────────────────────────
+#
+# Each object requests a PATH (`uri:`). Host and port come from the aligned
+# Basic/Snippet credential, so one Dynamic Application serves every monitor.
+# The group is the device's own name, `${silo_comp_name}`: the monitor matches
+# it leniently, so a device named "Skylar One Journey" collects group
+# `skylar-one-journey`. Name each virtual device after its group.
+#
+# ─── Default Snippet ────────────────────────────────────────────
+#
+#   from silo.apps.errors import error_manager
+#   with error_manager(self):
+#       from silo.low_code import *
+#       from silo.apps.collection import create_collections, save_collections
+#
+#       custom_substitution = {}
+#
+#       collections = create_collections(self)
+#       snippet_framework(collections, custom_substitution, snippet_id, app=self)
+#       save_collections(collections, self)
+#
+# ─── Collection objects ─────────────────────────────────────────
+#
+#   Object                 Class                        Group  _value field
+#   Duration               Performance Gauge [4]        1      duration_s
+#   Step Name              Label (Always Polled) [104]  1      display_name
+#   Status                 Performance Gauge [4]        1      status
+#   Consecutive Failures   Performance Gauge [4]        1      consecutive_failures
+#   Event Text             Label (Always Polled) [104]  2      event_text
+#
+# All five use the same snippet argument, changing only `_value`. Duration:
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/results/latest?group=${silo_comp_name}"
+        verify: false
+    - json
+    - jmespath:
+        value: "steps[].{_index: step_name, _value: duration_s}"
+        index: true
+
+# Every object is indexed by `step_name` (`{test}__{step}`), so SL1 pairs them
+# per step. Each test also has a `{test}__whole_run` index, which fails only
+# when the run failed outside every named step (see docs/api.md).
+#
+# Labels and legends (SL1 12.5): ONE Label object per group is enough. No
+# Collection Label group or presentation linkage is needed. That is why Event
+# Text sits alone in Group 2: a second Label in Group 1 would become the chart
+# legend instead of Step Name.
+#
+# ─── Presentations ──────────────────────────────────────────────
+#
+#   Duration (o_<duration>) · Status (o_<status>) · Consecutive Failures
+#
+# ─── Thresholds ─────────────────────────────────────────────────
+#
+#   Slow step (s)    Decimal, unit sec, range 1–600, default 10, override Enabled
+#
+# The default is above every step's p95 across a week of the starters and the
+# demo monitors (the slowest, a Skylar One login, is ~8 s at p95), so it fires
+# on genuine slowness rather than on an ordinary run. Override it per device on
+# the device's Thresholds page (System › Device › Thresholds); SL1 thresholds
+# are per device, not per step, so a group with one slow-by-design step gets a
+# higher threshold for that whole device.
+#
+# ─── Alerts ─────────────────────────────────────────────────────
+#
+#   Synth: step failed (2 in a row)     Maintain State: Yes
+#     Formula:  result(o_<status>, label='o_<event_text>') == 0 and o_<consecutive_failures> >= 2
+#     Message:  Synthetic step failed: %L
+#
+#   Synth: step recovered               Maintain State: No
+#     Formula:  result(o_<status>, label='o_<event_text>') == 1 and active(a_<step failed>)
+#     Message:  Synthetic step recovered: %L
+#
+#   Synth: step slow                    Maintain State: Yes
+#     Formula:  result(o_<duration>, label='o_<step_name>') > t_<slow step> and o_<status> == 1 and 'whole run' not in 'o_<step_name>'
+#     Message:  Synthetic step slow: %L
+#
+#   Synth: step back under threshold    Maintain State: No
+#     Formula:  result(o_<duration>, label='o_<step_name>') <= t_<slow step> and active(a_<step slow>)
+#     Message:  Synthetic step back under threshold: %L
+#
+# The slow alert labels with Step Name, not Event Text: the step passed, so the
+# failure link would point at an unrelated run. `o_<status> == 1` keeps it to
+# passing steps: a failing step usually waits out a timeout (60 s for a login
+# form that never appears), and without the guard every failure would carry a
+# redundant Minor beside its Major. Found in the v0.6 forced-failure test. The `(whole run)` row carries
+# the whole run's duration and would always exceed a step threshold, so it is
+# excluded by name: SL1 substitutes a placeholder inside quotes too, and Run
+# Now shows the evaluated form, e.g.
+#   result(13.51, label='Skylar One Journey > (whole run)') > 10.0
+#     and 'whole run' not in 'Skylar One Journey > (whole run)'   -> not triggered
+# A test or step name containing a single quote would break that substitution.
+#
+# `label=` puts event_text (test > step - link) into %L, across groups, so the
+# message carries the link without hitting the ~128-character template limit.
+# "In a row" is computed by the monitor (consecutive_failures), not by an SL1
+# occurrence count, which means "N in a window", not "consecutive".
+#
+# ─── Event policies ─────────────────────────────────────────────
+#
+#   Synth: step failed                 Major    message %M   expiry 30 min
+#   Synth: step recovered              Healthy  message %M   auto-clears "Synth: step failed"
+#   Synth: step slow                   Minor    message %M   expiry 30 min
+#   Synth: step back under threshold   Healthy  message %M   auto-clears "Synth: step slow"
+#
+# event_text is byte-stable across polls (no count, run id or time), so a
+# still-failing step matches its open event instead of opening a new one.
+#
+# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
+# evaluate alerts.

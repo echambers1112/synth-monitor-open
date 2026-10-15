@@ -1,0 +1,22 @@
+services:
+  nginx:
+    image: scilo-synth-monitor-nginx:latest
+    build: !reset null
+
+  monitor:
+    image: scilo-synth-monitor-monitor:latest
+    build: !reset null
+
+  # Maintenance services, behind a profile so that a bare `up -d` starts only
+  # monitor and nginx. Without it, `up -d` with no service names would start a
+  # second app instance (debug) with its own scheduler on the same database.
+  # Naming one explicitly (`up -d shell`) still starts it.
+  debug:
+    image: scilo-synth-monitor-monitor:latest
+    build: !reset null
+    profiles: [tools]
+
+  shell:
+    image: scilo-synth-monitor-monitor:latest
+    build: !reset null
+    profiles: [tools]
