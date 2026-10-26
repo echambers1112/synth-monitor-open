@@ -1,0 +1,224 @@
+# SL1 Dynamic Application: "Synth Monitor: Transactions" (Snippet Performance)
+#
+# The readable source of truth for the Transactions Dynamic Application shipped
+# in the Synthetic Monitor PowerPack (v0.7). You do not need to build this by
+# hand: import the PowerPack (docs/manual/04-connecting-skylar-one.md). This
+# file exists so the definition can be reviewed and diffed, and rebuilt if
+# needed. tests/unit/sl1-transactions-app.test.ts holds it to the payload.
+#
+# ─── Why a third application ────────────────────────────────────
+#
+# The Steps application (sl1-dynamic-app.yml) answers "which step broke". This
+# one answers two questions about the transaction as a whole: did the latest
+# run complete, and is the transaction still completing within the time its
+# owners expect (its Apdex score against its target). Both are read from the
+# `(whole run)` row of the same payload, so nothing new is polled.
+#
+# It is a separate application rather than five more objects on the Steps app
+# because an SL1 alert formula can reference only its own application's
+# objects, and the two alerts below need `consecutive_failures` and
+# `event_text` beside the new fields. So this app collects those two again.
+# Nothing in the Steps app changes, and PowerPack v0.6 keeps collecting a
+# monitor that sends the new fields: step rows are byte-identical to v0.16.0.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Transactions
+#   Type:                   Snippet Performance [14]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Align to:               the same group virtual devices as the Steps app,
+#                           with the same Basic/Snippet credential. The
+#                           credential supplies host and port; the objects
+#                           below request only the path.
+#
+# ─── Collection objects ─────────────────────────────────────────
+#
+#   Object                    Class                        Group  _value field
+#   Transaction Status        Performance Gauge [4]        1      transaction_status
+#   Apdex                     Performance Gauge [4]        1      apdex
+#   Apdex Target              Performance Gauge [4]        1      apdex_target
+#   Runs Below Target         Performance Gauge [4]        1      runs_below_target
+#   Consecutive Failures      Performance Gauge [4]        1      consecutive_failures
+#   Event Text                Label (Always Polled) [104]  2      event_text
+#   Performance Event Text    Label (Always Polled) [104]  3      performance_event_text
+#
+# Every object selects WHOLE-RUN ROWS ONLY: the filter keeps a row when it
+# carries `transaction_status`, which step rows never do (the key is absent,
+# not null -- see docs/api.md, "Transaction fields on the (whole run) row").
+# `null` is a JMESPath literal and takes backticks; an unquoted `null` reads
+# as a field named null and happens to compare the same way, but the literal
+# is the spelling the specification gives.
+#
+# The index is `step_name`, which on these rows is `{test}__whole_run`, so SL1
+# pairs the seven objects per test and the Steps app's objects stay apart.
+# Transaction Status:
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/results/latest?group=${silo_comp_name}"
+        verify: false
+    - json
+    - jmespath:
+        value: "steps[?transaction_status != `null`].{_index: step_name, _value: transaction_status}"
+        index: true
+
+# The other six use the same snippet, changing only the jmespath `value:`.
+#
+# Apdex and Apdex Target add a second filter term, because an unscored test
+# sends them as null (present, not omitted) and no SL1 object has ever been
+# handed a null. A test that is unscored simply has no Apdex sample that poll:
+#
+#   Apdex
+#     value: "steps[?transaction_status != `null` && apdex != `null`].{_index: step_name, _value: apdex}"
+#
+#   Apdex Target
+#     value: "steps[?transaction_status != `null` && apdex_target != `null`].{_index: step_name, _value: apdex_target}"
+#
+# The rest take only the whole-run filter. `runs_below_target` is 0 when
+# unscored, so it is always a number:
+#
+#   Runs Below Target
+#     value: "steps[?transaction_status != `null`].{_index: step_name, _value: runs_below_target}"
+#
+#   Consecutive Failures
+#     value: "steps[?transaction_status != `null`].{_index: step_name, _value: consecutive_failures}"
+#
+#   Event Text
+#     value: "steps[?transaction_status != `null`].{_index: step_name, _value: event_text}"
+#
+#   Performance Event Text
+#     value: "steps[?transaction_status != `null`].{_index: step_name, _value: performance_event_text}"
+#
+# T, the response time a run is held to, is NEVER sent. SL1 thresholds the
+# score against the target; it never sees a duration here. Change T, the
+# target or the window N on the monitor's Performance targets page (Admin).
+#
+# Labels and legends (SL1 12.5): ONE Label object per group is enough, and a
+# Label shares a group with the object it labels or with nothing. Event Text
+# and Performance Event Text sit in their own groups (2 and 3) so that neither
+# becomes the other's chart legend; both reach the alerts through `label=`,
+# which works across groups. The five gauges in Group 1 have no Label, so
+# their chart legend is the index (`{test}__whole_run`). Confirm in the lab
+# whether that legend is acceptable or a Label is wanted in Group 1.
+#
+# ─── Presentations ──────────────────────────────────────────────
+#
+#   Apdex (o_<apdex>) · Apdex Target (o_<apdex_target>) · Runs Below Target
+#   · Transaction Status
+#
+# Apdex and Apdex Target on one chart show the score against the line it is
+# held to; a reader sees the gap, not just a number.
+#
+# ─── Thresholds ─────────────────────────────────────────────────
+#
+#   Runs below target (K)    Integer, range 1–100, default 3, override Enabled
+#
+# K is an SL1 threshold, not a monitor setting, so one application serves
+# every test and a deployment tunes it per device (System › Device ›
+# Thresholds). The monitor computes the score and the streak; SL1 decides how
+# long a streak is worth an event. Default 3: at the five-minute cadence, a
+# transaction has been below its target for fifteen minutes of consecutive
+# scored attempts before anyone is told.
+#
+# ─── Alerts ─────────────────────────────────────────────────────
+#
+#   Synth: transaction failed           Maintain State: Yes
+#     Formula:  result(o_<transaction_status>, label='o_<event_text>') == 0 and o_<consecutive_failures> >= 2
+#     Message:  Synthetic transaction failed: %L
+#
+#   Synth: transaction recovered        Maintain State: No
+#     Formula:  result(o_<transaction_status>, label='o_<event_text>') == 1 and active(a_<transaction failed>)
+#     Message:  Synthetic transaction recovered: %L
+#
+#   Synth: Apdex below target           Maintain State: Yes
+#     Formula:  result(o_<runs_below_target>, label='o_<performance_event_text>') >= t_<runs below target> and o_<consecutive_failures> == 0
+#     Message:  Synthetic transaction below its performance target: %L
+#
+#   Synth: Apdex back on target         Maintain State: No
+#     Formula:  result(o_<runs_below_target>, label='o_<performance_event_text>') < t_<runs below target> and active(a_<apdex below target>)
+#     Message:  Synthetic transaction back on its performance target: %L
+#
+# `transaction_status` is the run's OWN status. The Steps app's `status` on
+# the same row stays 1 when a named step already reports the failure, so that
+# one failure is one step event; this app reads the run's status directly and
+# so raises on every failed run. The 2-in-a-row term is the monitor's
+# `consecutive_failures`, not an SL1 occurrence count, as in the Steps app.
+#
+# The Apdex alert YIELDS to the failure alert: `o_<consecutive_failures> == 0`
+# keeps it from raising while a transaction is failing, because a failing run
+# already has its Major and a lagging Minor beside it says nothing new. Both
+# formulas reference only objects this application collects.
+#
+# `label=` puts the label object's value into %L, across groups, so each
+# message carries its link without meeting the ~128-character template limit.
+# The failure alert labels with Event Text, whose link is the failure page;
+# the Apdex alert labels with Performance Event Text, whose link is the test's
+# Performance tab (/ui/tests/<name>/performance). Both are byte-stable across
+# polls -- no score, count, run id or time -- so a still-open condition matches
+# its open event instead of opening a new one, which is what lets the Healthy
+# policies auto-clear.
+#
+# A test name containing a single quote would break the `label=` substitution,
+# as in the Steps app.
+#
+# ─── Event policies ─────────────────────────────────────────────
+#
+#   Synth: transaction failed          Major    message %M   expiry 30 min
+#   Synth: transaction recovered       Healthy  message %M   auto-clears "Synth: transaction failed"
+#   Synth: Apdex below target          Minor    message %M   expiry 30 min
+#   Synth: Apdex back on target        Healthy  message %M   auto-clears "Synth: Apdex below target"
+#
+# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
+# evaluate alerts.
+#
+# ─── Two Majors per failure, by design ──────────────────────────
+#
+# A failing run raises one STEP-level Major from the Steps app ("Synth: step
+# failed", naming the step that broke) and one TRANSACTION-level Major from
+# this app ("Synth: transaction failed", naming the test). They answer
+# different questions and clear independently. A deployment that wants one
+# incident per failure points its ticketing integration (ServiceNow or other)
+# at ONE of the two policies: the transaction policy for one ticket per test,
+# the step policy for one per broken step. Suppressing either policy in SL1
+# instead removes a signal the other does not carry.
+#
+# ─── What the Minor does after an outage ────────────────────────
+#
+# A failed scheduled run scores as frustrated, so an outage lowers the Apdex
+# score as well as raising the Major. With the default window of 24 scored
+# attempts and a target of 0.85, four or more failures in the window hold the
+# score below target after the transaction recovers. The Minor therefore opens
+# when the Major clears (consecutive_failures is 0 again and the streak is at
+# least K) and lasts until the failures age out of the window: about twenty
+# further scored runs, or roughly an hour and forty minutes at five-minute
+# cadence. That is Apdex behaving as designed -- the transaction's recent
+# record is worse than its owners accept -- not a stuck event. It clears
+# through the Healthy policy without anyone touching it. A deployment that
+# does not want this signal raises K or lowers the target on that device.
+#
+# ─── Scoring is off until an Admin turns it on ──────────────────
+#
+# A freshly upgraded monitor sends `apdex` and `apdex_target` as null and
+# `runs_below_target` as 0 for every test until an Admin sets a deployment
+# default T and target on the Performance targets page. Until then this app
+# collects Transaction Status, Consecutive Failures and both labels, and the
+# failure alert works; the Apdex objects receive no samples and the Minor
+# cannot raise. Manual runs ("Run now") are never scored, a scheduled attempt
+# the vault blocked is not scored, and a scheduled attempt the watchdog killed
+# or that crashed counts as frustrated.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# This application is UNPROVEN on a live SL1 until the lab run. The build of
+# PowerPack v0.7 is a manual export from the SL1 lab with the Administrative
+# licence, proven by delete-and-reinstall, as v0.6 was: build this app there
+# beside the two shipped ones, slow a target until its score falls below the
+# target and check that the Minor raises and clears, force a failure and check
+# that the Major raises and clears, confirm the v0.6 Steps app on the same
+# device keeps collecting, then export, delete, reinstall from the export,
+# and attach the file to the release.

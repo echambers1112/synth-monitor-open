@@ -4,6 +4,53 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.17.0
+
+**Transaction performance targets.** Each scheduled run is now scored with
+[Apdex](docs/manual/06-operating.md#performance-targets) against a response time T and a
+target score, so Skylar One can tell you a transaction is getting slow before it fails.
+
+- **Off until an Admin turns it on.** With no default set, the monitor behaves as before
+  this release: the new payload fields are sent as null, the new pages say scoring is off,
+  and nothing new alerts. Setting a default T and target on the new **Performance targets**
+  page (Admin) turns it on for every test; a test's own override is on its new
+  **Performance** tab.
+- **Where the score shows.** The Overview tile, the test's Runs tab (each run's bucket and
+  the T it was scored against), the Performance tab (score, window and hourly history) and
+  a scoring row on the Deployment page.
+- **What is scored.** Scheduled runs, and scheduled attempts the monitor could make. A run
+  started with *Run now* is never scored. An attempt the watchdog killed or that crashed
+  counts as frustrated; an attempt blocked by the vault is not counted at all.
+- **Skylar One payload.** The `(whole run)` row of `/api/results/latest` carries five new
+  fields: `transaction_status`, `apdex`, `apdex_target`, `runs_below_target` and
+  `performance_event_text`. Step rows are byte-identical to v0.16.0, and the installed
+  Dynamic Applications read none of the new fields, so **PowerPack v0.6 keeps collecting
+  unchanged**.
+- **Two Admin API routes**, `PUT /api/settings/performance` and
+  `PATCH /api/tests/:name/performance-target`, documented in [`docs/api.md`](docs/api.md).
+
+**Database migration to schema 17.** It runs on first start. Back up `data/` before
+upgrading. The migration is additive: new columns on `tests`, `runs` and `schedule_log`, and
+two new tables, `deployment_settings` and `run_hourly_counts`. No existing row is rewritten
+and nothing is backfilled. Hourly run counts, the Performance tab's long history, are kept
+for 400 days and deleted with their test. A v0.16.0 image can still open the migrated
+database if you roll back; it ignores the new columns and tables.
+
+**PowerPack 0.6 ships with this release**, unchanged from v0.16.0 (same file, same
+checksum). PowerPack 0.7, which adds the *Synth Monitor: Transactions* Dynamic Application
+with the *transaction failed* and *Apdex below target* alerts, is in preparation and will be
+attached to a later release once it has been proven on a live Skylar One. The manual's
+[Chapter 4](docs/manual/04-connecting-skylar-one.md) describes what it will add; its readable
+definition is [`docs/sl1-transactions-app.yml`](docs/sl1-transactions-app.yml).
+
+**The image archive is for x86-64 hosts.** As in v0.16.0, it contains images for that
+architecture only.
+
+After starting, `/api/health` should report `"version":"v0.17.0"` and `"schema_version":17`.
+Sign in and open **Deployment**: the scoring row reads *off* until an Admin sets a default.
+That is the expected state after an upgrade, not a fault. In Skylar One, confirm *Synth
+Monitor: Steps* and *Synth Monitor: Monitor Health* are still collecting on their devices.
+
 ## v0.16.0
 
 The first public release. Everything below is new to anyone installing from a release.

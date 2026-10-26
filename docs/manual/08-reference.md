@@ -63,6 +63,15 @@ of each test in the group, plus one whole-run row per test.
 | `consecutive_failures` | number | Runs in a row this **test** has not passed. Same on every row of the test |
 | `failure_url` | string or null | `<SYNTH_PUBLIC_URL>/ui/tests/<test>/latest-failure`. Null without a public URL |
 | `event_text` | string | `display_name`, plus ` - <failure_url>` when configured. Byte-stable across polls, at most 240 characters |
+| `transaction_status` | number | **Whole-run row only.** `1` when the latest run itself passed, else `0`. The run's own status, unlike `status`, which stays `1` when a step already shows the failure |
+| `apdex` | number or null | **Whole-run row only.** The rolling Apdex score, 0 to 1, stored with the test's newest scored scheduled run. Null until an Admin sets performance defaults, and for a test that has no scored run yet |
+| `apdex_target` | number or null | **Whole-run row only.** The target that score was judged against. Null together with `apdex`. T is never sent |
+| `runs_below_target` | number | **Whole-run row only.** How many of the newest scored runs in a row scored below their own target. `0` when unscored |
+| `performance_event_text` | string | **Whole-run row only.** `display_name`, plus ` - <SYNTH_PUBLIC_URL>/ui/tests/<test>/performance` when configured. Byte-stable like `event_text` |
+
+Step rows never carry the five whole-run fields, not even as null, so a Dynamic
+Application selects whole-run rows by the presence of `transaction_status`. The
+Transactions application does exactly that.
 
 Top level: `container_id`, `group` (the canonical group actually used),
 `polled_at`, and `seconds_since_last_run` (null if the group has never run).
@@ -79,15 +88,21 @@ or two matches, returns no steps.
 
 Full detail: [`api.md`](../api.md#sl1-integration).
 
-## PowerPack contents (v0.6)
+## PowerPack contents (v0.7)
+
+v0.7 is in preparation: it is built in the SL1 lab and attached to a release once proven by
+delete-and-reinstall. v0.6, the current file, contains everything below except the
+*Transactions* application, its threshold, its four alerts and its four event policies.
 
 | Type | Name | Notes |
 |---|---|---|
 | Dynamic Application | Synth Monitor: Steps | Snippet Performance, 5 min. Objects: Duration, Step Name, Status, Consecutive Failures (group 1), Event Text (group 2). Definition: [`sl1-dynamic-app.yml`](../sl1-dynamic-app.yml) |
 | Dynamic Application | Synth Monitor: Monitor Health | Snippet Configuration, 5 min. Objects: Test Name, Monitor State, Monitor Detail, Seconds Since Last Run. Definition: [`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml) |
+| Dynamic Application | Synth Monitor: Transactions | Snippet Performance, 5 min, whole-run rows only. Objects: Transaction Status, Apdex, Apdex Target, Runs Below Target, Consecutive Failures (group 1), Event Text (group 2), Performance Event Text (group 3). Definition: [`sl1-transactions-app.yml`](../sl1-transactions-app.yml) |
 | Threshold | Slow step (s) | On *Synth Monitor: Steps*. Decimal, default **10**, overridable per device |
-| Alerts | 8 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again |
-| Event policies | Synth: step failed (Major) · Synth: step recovered (Healthy) · Synth: step slow (Minor) · Synth: step back under threshold (Healthy) · Synth tester: test stale (Major) · Synth tester: test back on schedule (Healthy) · Synth tester: vault unreachable (Major) · Synth tester: vault reachable again (Healthy) | Each Healthy policy auto-clears its Major or Minor. Majors and the Minor expire 30 minutes after their index stops reporting. Each carries a write-up |
+| Threshold | Runs below target (K) | On *Synth Monitor: Transactions*. Integer, default **3**, overridable per device |
+| Alerts | 12 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again · transaction failed (2 in a row) / recovered · Apdex below target (K in a row, not while failing) / back on target |
+| Event policies | Synth: step failed (Major) · Synth: step recovered (Healthy) · Synth: step slow (Minor) · Synth: step back under threshold (Healthy) · Synth tester: test stale (Major) · Synth tester: test back on schedule (Healthy) · Synth tester: vault unreachable (Major) · Synth tester: vault reachable again (Healthy) · Synth: transaction failed (Major) · Synth: transaction recovered (Healthy) · Synth: Apdex below target (Minor) · Synth: Apdex back on target (Healthy) | Each Healthy policy auto-clears its Major or Minor. Majors and Minors expire 30 minutes after their index stops reporting. Each carries a write-up |
 | Dashboard | Synthetic Monitoring | Five widgets: two service tiles, active events, checks, step duration |
 | Service template | Synthetic Monitor: Skylar One | Business → IT → Edge, Journey, Synthetic Tester Device Services, selecting devices by name |
 | Execution environment | Low-code Tools v104 | Carried in the PowerPack. Accounts for most of its 19 MB |
@@ -107,7 +122,8 @@ Full detail: [`api.md`](../api.md#sl1-integration).
 | POST | `/api/tests` | **Admin** |
 | POST | `/api/tests/:name/run` | **Operator** |
 | PATCH | `/api/tests/:name/enabled`, `…/ignore-https-errors`, `…/documentation-url` | **Operator** |
-| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path` | **Admin** |
+| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target` | **Admin** |
+| PUT | `/api/settings/performance` | **Admin** |
 | DELETE | `/api/tests/:name` | **Admin** |
 | POST | `/api/specs` | **Admin** |
 | GET / PATCH | `/api/users`, `/api/users/:guid/role` | **Admin** |

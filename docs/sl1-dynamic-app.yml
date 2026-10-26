@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: Steps" (Snippet Performance)
 #
 # The readable source of truth for the Steps Dynamic Application shipped in the
-# Synthetic Monitor PowerPack (v0.5). You do not need to build this by hand:
+# Synthetic Monitor PowerPack (v0.6). You do not need to build this by hand:
 # import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
 # exists so the definition can be reviewed and diffed, and rebuilt if needed.
 #

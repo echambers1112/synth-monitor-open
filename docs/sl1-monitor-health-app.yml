@@ -33,7 +33,7 @@
 #
 # ─── Setup ──────────────────────────────────────────────────────
 #
-# Shipped in the Synthetic Monitor PowerPack (v0.5) as
+# Shipped in the Synthetic Monitor PowerPack (v0.6) as
 # "Synth Monitor: Monitor Health". Import the PowerPack rather than building
 # it (docs/manual/04-connecting-skylar-one.md). This file is the readable
 # source of truth for what it contains.

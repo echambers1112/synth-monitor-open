@@ -5,7 +5,7 @@ logs in, clicks through, and checks what it sees. It does this on a schedule and
 step. Skylar One (SL1) receives every step as a metric, raises an event when a step keeps
 failing, and shows the results on a dashboard and a service map.
 
-This manual covers monitor **v0.16.0** and the **Synthetic Monitor PowerPack v0.6**.
+This manual covers monitor **v0.17.0** and the **Synthetic Monitor PowerPack v0.6**.
 
 ## Who should read what
 
@@ -54,5 +54,3 @@ This manual covers monitor **v0.16.0** and the **Synthetic Monitor PowerPack v0.
   [`../reference/cyberark.md`](../reference/cyberark.md) hold the detailed reference for
   sign-in (built-in accounts, LDAP, OpenID Connect, roles, the account command) and for
   CyberArk. Chapter 7 summarises them and links to each section.
-- [`../security-posture.md`](../security-posture.md) is the security posture and its
-  known gaps.

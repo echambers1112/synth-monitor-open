@@ -61,6 +61,7 @@ single status cannot:
 | Change a schedule | Test page › **Schedule** tab: nine intervals from 5 minutes to 12 hours, or *Manual only*, or a raw cron expression under **Advanced**. Takes effect within 60 seconds | Admin |
 | Ignore a target's certificate errors | Test page › TLS toggle, for targets with self-signed certificates. Not for the *Edge* starter, which checks certificates on purpose | Operator |
 | Link a runbook | Test header › **Documentation URL**. One click from any tab when the test goes red | Operator |
+| Set performance targets | **Performance targets** page: the deployment's default T (seconds a run should complete in), Apdex target and window N. A test's own override is on its **Performance** tab | Admin |
 | Export history | `GET /api/tests/<name>/export.csv` | Viewer |
 | Delete a test | `DELETE /api/tests/<name>`: removes its runs, screenshots and traces. There is no undo, so export first | Admin |
 
@@ -68,6 +69,21 @@ Schedules are shown in plain language ("Every 10 minutes", "Weekdays at 09:00"),
 cron expression beside them. The UI never rewrites a schedule it did not set: an unusual
 expression shows as itself, with a note, so saving an unrelated change cannot silently slow
 a monitor.
+
+### Performance targets
+
+A transaction can pass and still be too slow for its owners. The monitor scores each
+scheduled run against a response time T with Apdex: a run within T is satisfied, within 4T
+tolerating, slower or failed frustrated, and the score over the last N scored runs is
+compared with the target. **Scoring is off until an Admin sets a deployment default T and
+target** on the **Performance targets** page. Until then the **Performance** tab, the
+Deployment page's scoring row and the SL1 payload all say so, and nothing else about the
+monitor changes. A test can override T or the target on its Performance tab; a change
+applies from the next scheduled run and does not reach back. Manual runs (*Run now*) never
+count towards the score, and an attempt the monitor could not make (credentials
+unavailable) is not scored either. SL1 raises the *Apdex below target* event from these
+values; the threshold K, how many runs in a row below target are worth an event, lives in
+SL1 (Chapter 4).
 
 ## Failures, screenshots and traces
 
@@ -213,6 +229,7 @@ Treat a stale event as "this monitor is overloaded or stuck", not "the applicati
 |---|---|
 | Runs, steps, HTTP errors, screenshots | 30 days |
 | Scheduler activity log | 90 days |
+| Hourly run counts (the Performance tab's history) | 400 days. Deleted with their test |
 | Traces | At most two per test (see above) |
 | Test definitions, users, audit history | Until deleted |
 

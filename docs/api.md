@@ -122,7 +122,7 @@ credentials, or exists to create the session:
 | Path | Why it is exempt |
 |---|---|
 | `GET /api/health` | The container's `HEALTHCHECK`. Gating it makes Docker restart a healthy container. |
-| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. |
+| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). |
 | `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
 | `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
@@ -343,6 +343,79 @@ same collection objects and alert to it. A step deliberately titled
 `whole run` would normalise to the same `step_name`; `display_name` still tells
 the two apart, but avoid that title.
 
+#### Transaction fields on the `(whole run)` row
+
+Added for transaction performance targets (v0.17.0). **Additive, and only on
+the `(whole run)` row**: step rows are byte-identical to v0.16.0 and never
+carry these keys, not even as `null`, so a Dynamic Application can select the
+whole-run rows with a jmespath filter on the presence of `transaction_status`
+(`steps[?transaction_status != `null`]`). The Steps Dynamic Application and its
+alerts read none of them.
+
+```json
+{
+  "step_name": "checkout_transaction__whole_run",
+  "display_name": "Checkout Transaction > (whole run)",
+  "test_name": "Checkout Transaction",
+  "run_id": 1842,
+  "status": 1,
+  "duration_s": 6.81,
+  "error": null,
+  "http_error_count": 0,
+  "last_run": "2026-09-01T14:31:23.000Z",
+  "consecutive_failures": 0,
+  "failure_url": "https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
+  "event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
+  "transaction_status": 1,
+  "apdex": 0.8125,
+  "apdex_target": 0.85,
+  "runs_below_target": 3,
+  "performance_event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/performance"
+}
+```
+
+- **`transaction_status`** (number) — `1` when the latest run itself passed,
+  else `0`. This is the run's **own** status, not this row's `status`: when a
+  step already reports the failure, `status` stays `1` so one failure is one
+  event under the Steps app, while `transaction_status` is `0` because the
+  transaction did not complete. The "transaction failed" alert reads it beside
+  `consecutive_failures`, with `event_text` as its message so the failure link
+  stays.
+- **`apdex`** (number or `null`) — the rolling Apdex score, in `[0, 1]`, as
+  stored with the test's **newest scored event** (a scheduled run, or a
+  scheduled attempt that produced no run). It is `null` — present, not omitted
+  — when the test has no scored event or scoring is off (no deployment default
+  T and target). Manual runs are never scored (KD7), so "Run now" cannot move
+  it. The Apdex collection object filters `null` rows in its own jmespath and
+  never collects one.
+- **`apdex_target`** (number or `null`) — the target that event was judged
+  against, `null` together with `apdex`. **T is not sent**: SL1 thresholds the
+  score against the target, not durations against T.
+- **`runs_below_target`** (number) — how many of the newest scored events,
+  within the deployment's window N, scored below their **own** stored target,
+  counting from the newest and stopping at the first that met it. `0` when
+  unscored. A change to the target applies from the next event; it does not
+  reach back. The "Apdex below target" alert is `runs_below_target >= K`, with
+  K a threshold on that Dynamic Application (default 3). Slow is not failed
+  (KD4): this count is independent of `consecutive_failures` and of `status`.
+- **`performance_event_text`** (string) — `display_name`, plus
+  ` - <SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/performance` (the
+  test's Performance tab) when a public URL is configured. It is the message
+  of the "Apdex below target" alert and follows the same rule as `event_text`:
+  no score, count or time, so it is byte-identical on every poll whatever the
+  score does, and a stable message is what lets the event auto-clear. Capped
+  like `event_text`; the link is never cut. Without a public URL it is the
+  `display_name` alone.
+
+This widens what an unauthenticated caller can read: a test's current score,
+target and below-target streak are visible to anyone who can poll this
+endpoint. That is accepted on the same basis as the endpoint itself — it is
+the SL1 contract and SL1 polls with no credentials — and because the fields
+carry no credential, no secret, and no name or topology beyond what the step
+rows already expose. T is not sent, and a score is a ratio over the test's
+own outcomes. The judgment is recorded beside `/api/monitor/status` under
+[Paths reachable without a session](#paths-reachable-without-a-session).
+
 This endpoint needs no session, so the configured public URL is visible to
 anyone who can reach it. That is accepted — it is the address users already
 type — and it is why `event_text` carries nothing beyond names and that URL.
@@ -502,6 +575,14 @@ schedule, and its flags. Runs are what the definition produces.
 
 Every test definition. Returns an array of test rows.
 
+A test row carries its performance-target overrides as **`apdex_t_ms`** (integer
+milliseconds) and **`apdex_target`** (a score from 0 to 1). Either is `null`
+when the test inherits the deployment default. **Read routes return T in
+milliseconds, as stored; the write routes take seconds** — `apdex_t_s` on
+[`POST /api/tests`](#post-apitests--admin), `t_s` on
+[`PATCH /api/tests/:name/performance-target`](#patch-apitestsnameperformance-target--admin)
+and `default_t_s` on [`PUT /api/settings/performance`](#put-apisettingsperformance--admin).
+
 ### `GET /api/tests/:name` — Viewer
 
 One test by name. `404` when it does not exist.
@@ -522,6 +603,25 @@ Run history for a test, newest first.
 ```
 
 `total` is the unpaginated count, for building pagination.
+
+#### Run rows
+
+Besides its status, duration, timestamps and bounded `error` (the capped
+original, `error_full`, is never in JSON), a run row carries:
+
+- **`trigger`** — `cron` or `manual`; `null` on runs recorded before
+  v0.17.0.
+- **`apdex_t_ms`** and **`apdex_target`** — the T (integer milliseconds) and
+  target the run was judged against when it was written, whether the test's own
+  or the deployment default at the time. Both `null` when the run was not scored
+  (scoring was off, or the run predates scoring).
+- **`apdex_bucket`** — `satisfied`, `tolerating` or `frustrated`, decided once
+  at write time; `null` when unscored.
+- **`apdex_score`** — the test's rolling Apdex score after this run, in `[0, 1]`,
+  never recomputed; `null` when unscored.
+
+Milliseconds here, seconds on the write routes — see the note under
+[`GET /api/tests`](#get-apitests--viewer).
 
 ### `GET /api/tests/:name/runs/:runId/steps` — Viewer
 
@@ -592,11 +692,23 @@ Create a test definition. `201` on success.
   "cron_schedule": "*/5 * * * *",
   "enabled": true,
   "ignore_https_errors": false,
-  "env_scope": ["TARGET_URL", "TEST_USER_PASSWORD"]
+  "env_scope": ["TARGET_URL", "TEST_USER_PASSWORD"],
+  "apdex_t_s": 8,
+  "apdex_target": 0.85
 }
 ```
 
 `name` and `file_path` are required; the rest have defaults.
+
+`apdex_t_s` (seconds) and `apdex_target` (a score from 0 to 1) override the
+deployment's performance defaults for this test; `null` or absent inherits them.
+Stored in milliseconds, and read back as `apdex_t_ms` on the test row. The same
+rules as [`PUT /api/settings/performance`](#put-apisettingsperformance--admin):
+each value a number or `null` (a string `"8"` or a boolean is `400`, never
+coerced), T at least 0.001 s (one millisecond, the smallest the column holds),
+the target between 0 and 1; a T above 15 s is accepted. The name `(deployment)`
+is refused: it is the reserved name under which the defaults' change history is
+recorded.
 
 **`file_path` must name a spec the service actually discovered** — a definition
 pointing at nothing is unconstructible, not merely detectable. Upload the spec
@@ -664,7 +776,7 @@ disabled or has no schedule.
 
 | Status | Meaning |
 |---|---|
-| 400 | Missing name, unknown/undiscovered `file_path`, invalid cron expression (the expression is echoed back), or an invalid or reserved `env_scope` name (the name is echoed back). |
+| 400 | Missing name or the reserved name `(deployment)`, unknown/undiscovered `file_path`, invalid cron expression (the expression is echoed back), an invalid or reserved `env_scope` name (the name is echoed back), or an `apdex_t_s`/`apdex_target` that is not a number or null, or outside its range. |
 | 409 | `A test named "..." already exists.` |
 
 ### `DELETE /api/tests/:name` — **Admin**
@@ -809,9 +921,58 @@ The scheduler reads the row when a run fires, so a change applies from the next
 run with no reschedule. Each change is written to the audit history. There is no
 rename: a new name is a new SL1 index and a new start slot, so it is a new test.
 
+### `PATCH /api/tests/:name/performance-target` — **Admin**
+
+Override the test's performance target: the T (seconds) a run must complete
+within to be *satisfied*, and the Apdex score the test is held to. A target is
+definitional: the next seed overwrites it with the definition's value, and an
+override the seed omits resets to inherit.
+
+```json
+{ "t_s": 8, "target": 0.9 }
+```
+
+**`null` means inherit the deployment default; a key left out is unchanged.**
+Seconds on the wire, milliseconds in the database; null is stored as NULL,
+never 0. The body must be a JSON object (`415` otherwise, like the account
+routes), and each value a number or null — a string `"8"` is `400`.
+
+```json
+{
+  "ok": true,
+  "t_s": 8,
+  "target": 0.9,
+  "notes": [],
+  "effective": {
+    "scoring": "on",
+    "t_s": 8,
+    "target": 0.9,
+    "window_n": 24,
+    "t_source": "test",
+    "target_source": "test"
+  }
+}
+```
+
+`effective` is what the test is now judged against: each value and where it
+came from (`test` or `default`). While the deployment has no default T or
+target, it is `{ "scoring": "off", "window_n": 24 }` — an override alone does
+not switch scoring on. `notes` carries the timeout note when T is above 15 s
+(4T is past the 60 s test timeout, so such a run can only be frustrated by
+failing). Each changed field is written to the audit history as `apdex_t_s`
+or `apdex_target`, in seconds and score text.
+
+| Status | Meaning |
+|---|---|
+| 400 | A value that is not a number or null, T below 0.001 s, or a target outside 0 to 1. Every reason at once. Nothing written. |
+| 404 | Test not found. |
+| 415 | Not `application/json`. |
+
 ### `GET /api/tests/:name/audit` — **Admin**
 
-The definitional change history of one test: who changed what, when.
+The definitional change history of one test: who changed what, when. The
+reserved name `(deployment)` returns the deployment defaults' history
+(see [`PUT /api/settings/performance`](#put-apisettingsperformance--admin)).
 
 | Parameter | In | Default | Max |
 |---|---|---|---|
@@ -819,6 +980,51 @@ The definitional change history of one test: who changed what, when.
 
 Returns an array. **Not `404` for an unknown test** — history outlives the
 definition, so a deleted test still has a story to tell.
+
+---
+
+## Deployment settings
+
+### `PUT /api/settings/performance` — **Admin**
+
+Set the deployment's performance defaults: the T (seconds) every test is held
+to unless it overrides it, the Apdex target score, and N, the number of recent
+scored attempts the score is computed over.
+
+```json
+{ "default_t_s": 8, "default_target": 0.85, "window_n": 24 }
+```
+
+A PUT: the body replaces the record. `default_t_s` and `default_target` are a
+number or `null`; **`null` clears the value, which turns scoring off for every
+test**, and a key left out reads as null. `window_n` null keeps the stored
+value, or 24 when none has been set. Seconds on the wire, milliseconds in the
+database. The body must be a JSON object (`415` otherwise) and each value a
+number or null (`400` for a string).
+
+```json
+{
+  "ok": true,
+  "settings": { "default_t_s": 8, "default_target": 0.85, "window_n": 24 },
+  "notes": [],
+  "affected": { "inherit_t": 11, "inherit_target": 12 }
+}
+```
+
+`affected` counts the tests that inherit each value — how many monitors the
+change reaches. `notes` carries the timeout note when T is above 15 s.
+
+**Audited under `(deployment)`.** There is no test row to record against, so
+each changed field is written to `test_audit` with `test_name` `(deployment)`,
+action `defaults-updated`, the field (`default_t_s`, `default_target`,
+`window_n`) and the old and new values as seconds, score and count text.
+[`GET /api/tests/(deployment)/audit`](#get-apitestsnameaudit--admin) reads it.
+Unchanged fields write no row.
+
+| Status | Meaning |
+|---|---|
+| 400 | A value that is not a number or null, T below 0.001 s, a target outside 0 to 1, or N not a whole number from 1 to 1000. Every reason at once. Nothing written. |
+| 415 | Not `application/json`. |
 
 ---
 
@@ -1097,7 +1303,8 @@ change required` elsewhere can confirm why.
 ### `GET /api/runs/latest` — Viewer
 
 The most recent run of every test — what the Overview page is built from.
-Returns an array.
+Returns an array of [run rows](#run-rows), including `trigger` and the four
+`apdex_*` fields.
 
 ### `GET /api/runs/:runId/trace` — **Operator**
 
@@ -1191,6 +1398,8 @@ group renders all groups with a notice rather than an empty table.
 | PATCH | `/api/tests/:name/env-scope` | **Admin** |
 | PATCH | `/api/tests/:name/groups` | **Admin** |
 | PATCH | `/api/tests/:name/file-path` | **Admin** |
+| PATCH | `/api/tests/:name/performance-target` | **Admin** |
+| PUT | `/api/settings/performance` | **Admin** |
 | POST | `/api/specs` | **Admin** |
 | GET | `/api/users` | **Admin** |
 | GET | `/api/users/audit` | **Admin** |

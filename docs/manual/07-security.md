@@ -176,5 +176,5 @@ production monitor.
       include `session.key` and the password hashes.
 - [ ] No `AUTH_DISABLED` left in `.env`.
 
-The internal security posture, with its known gaps ranked, is in
-[`docs/security-posture.md`](../security-posture.md).
+The maintainers keep an internal security posture record, with its known gaps ranked, in
+the product repository. It is not part of this bundle.

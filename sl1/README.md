@@ -33,6 +33,15 @@ The full list is in the [manual's reference chapter](../docs/manual/08-reference
 readable definitions are [`docs/sl1-dynamic-app.yml`](../docs/sl1-dynamic-app.yml) and
 [`docs/sl1-monitor-health-app.yml`](../docs/sl1-monitor-health-app.yml).
 
+Version 0.7, in preparation, adds a third Dynamic Application, *Synth Monitor:
+Transactions*, which reads the whole-run row of the same payload: the run's own pass or
+fail, the test's Apdex score against its target and how many scored runs in a row have
+fallen below it. It carries the *Runs below target (K)* threshold, four alerts
+(*transaction failed* / *recovered*, *Apdex below target* / *back on target*) and their
+event policies. Its readable definition is
+[`docs/sl1-transactions-app.yml`](../docs/sl1-transactions-app.yml). Nothing already
+installed from 0.6 changes, and 0.6 keeps collecting a monitor that sends the new fields.
+
 It does **not** contain a credential, virtual devices, or their alignment; Chapter 4 of
 the manual sets those up.
 
@@ -40,6 +49,7 @@ the manual sets those up.
 
 | Version | Status |
 |---|---|
+| 0.7 | **In preparation.** Adds *Synth Monitor: Transactions* (transaction failed and Apdex below target alerts, with the *Runs below target (K)* threshold). To be built in the SL1 lab, exported with the Administrative licence and proven by delete-and-reinstall before it is attached to a release |
 | 0.6 | Current. Adds the slow-step Minor alert. Proven by delete-and-reinstall from the exported file |
 | 0.5 | **Withdrawn.** Built without an embedded licence, so SL1 installs it only on the system it was built on (*License key is missing*) |
 

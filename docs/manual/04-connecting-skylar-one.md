@@ -47,6 +47,12 @@ This adds, ready to use:
 Both Dynamic Applications run in the *Low-code Tools* execution environment, which the
 PowerPack carries with it. That is why the file is about 19 MB.
 
+PowerPack v0.7, in preparation, adds a third Dynamic Application, **Synth Monitor:
+Transactions**, aligned to the same group devices. It reads the whole-run row of the same
+payload and raises the transaction-level alerts described under [The events](#the-events).
+Nothing installed from v0.6 changes, and v0.6 keeps collecting a monitor that sends the
+new fields.
+
 The PowerPack carries an **administrative** licence: once installed, its Dynamic
 Applications, policies and dashboard are yours to change, and you can export your own
 build. Keep a note of what you change, because installing a newer version of the
@@ -204,10 +210,34 @@ Break the address instead, so no login is ever attempted:
 | **Synth: step slow** | Minor | A step took longer than the **Slow step (s)** threshold, 10 seconds by default. The `(whole run)` row is never compared | *Synth: step back under threshold*: the next poll is under it. Also expires 30 minutes after the step stops reporting |
 | **Synth tester: test stale** | Major | A test has missed two of its own scheduled intervals | *Synth tester: test back on schedule* |
 | **Synth tester: vault unreachable** | Major | A test's credentials could not be retrieved from CyberArk | *Synth tester: vault reachable again* |
+| **Synth: transaction failed** (v0.7) | Major | The latest run itself failed (`transaction_status` is 0) and the test has failed **2+ runs in a row** | *Synth: transaction recovered*: the next run passes. Also expires 30 minutes after the test stops reporting |
+| **Synth: Apdex below target** (v0.7) | Minor | The test's newest scored runs have scored below their Apdex target **K runs in a row**, K being the **Runs below target (K)** threshold (3 by default), **and the test is not failing** (`consecutive_failures` is 0). While a transaction fails, its Major speaks and this Minor stays quiet | *Synth: Apdex back on target*: the streak is under K. Also expires 30 minutes after the test stops reporting |
 
 Each event names its test (and step), and each policy carries a write-up covering what it
 means, likely causes, what to check first and how it clears. It shows in the event's
 details.
+
+**Two Majors per failure, by design.** A failed run raises *Synth: step failed* from the
+Steps application, naming the step that broke, and *Synth: transaction failed* from the
+Transactions application, naming the test. They answer different questions and clear
+independently. A deployment that wants one incident per failure points its ticketing
+integration (ServiceNow or another) at **one** of the two policies: the transaction policy
+for one ticket per test, the step policy for one per broken step. Suppressing either
+policy in SL1 instead removes a signal the other does not carry.
+
+**The Minor after an outage.** A failed scheduled run counts against the Apdex score as
+well as raising the Major. With the default window of 24 scored runs and a target of 0.85,
+four or more failures in the window keep the score below target after the transaction
+recovers, so *Synth: Apdex below target* opens when the Major clears and lasts until the
+failures leave the window, about twenty runs later. That is Apdex working as designed: the
+transaction's recent record is worse than its owners accept. It clears on its own. If you
+do not want that signal, raise K on the device's **Thresholds** page or lower the target
+on the monitor's **Performance targets** page.
+
+The Apdex alerts need scoring to be on. The monitor scores nothing until an Admin sets a
+deployment default T and target on the **Performance targets** page; until then the
+Transactions application collects the run status and the failure alert works, but the
+Apdex objects receive no samples. Manual runs (*Run now*) are never scored.
 
 ### Tuning the slow-step threshold
 
@@ -261,6 +291,11 @@ were present. What is still unproven:
   tree came back intact. It was instantiated successfully on the system it was built on.
 - **The virtual devices are a generic class.** A dedicated device class with automatic
   discovery is planned.
+- **The Transactions application and its four alerts** (*Synth: transaction failed* /
+  *recovered*, *Synth: Apdex below target* / *back on target*) are defined for PowerPack
+  v0.7 ([`sl1-transactions-app.yml`](../sl1-transactions-app.yml)) and have not yet been
+  raised on a live SL1. The v0.7 lab run proves them, on a slowed target and a forced
+  failure, before the PowerPack is exported.
 
 **v0.5 is withdrawn.** It was built without an embedded licence, so SL1 refuses to install
 it anywhere but the system it was built on (*License key is missing*). Use v0.6.
