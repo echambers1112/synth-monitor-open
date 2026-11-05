@@ -98,7 +98,7 @@ cd synth-monitor
 
 **Check:** `podman images | grep scilo-synth-monitor` lists two images, `-monitor` and
 `-nginx`. Every command from here on runs inside the `synth-monitor` folder.
-`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.17.0`; you will
+`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.20.0`; you will
 compare it with the running monitor in step 5.
 
 With Docker instead of Podman, write `docker` wherever this chapter says `podman`.
@@ -203,7 +203,7 @@ If it still does not:
 **After a reboot**, rootless containers do not start by themselves. Run the start command
 above again from the `synth-monitor` folder.
 
-### 6. Register the Login Page test
+### 6. Add the Login Page test
 
 **[Monitor host]** A new monitor has no accounts yet, so it prints a one-time setup code
 to its log. Read it:
@@ -229,49 +229,59 @@ and a password of at least 15 characters. You are signed in as the monitor's fir
 - Colleagues get their own accounts later, on **Users**. [Chapter 6](06-operating.md#accounts-and-users)
   explains how.
 
-Open **Tests** in the left navigation and click **Register a test** to expand the form.
-A panel listing spec files that are not registered yet, including the starters, is
-normal. Fill in:
+Open **Tests** in the left navigation. A panel says the starter spec files are not
+registered: that is normal. Next to `tests/skylar-one/login-page.spec.ts`, click **Start a
+draft**.
 
-| Field | Value |
+A draft is a test that does not run yet. Its page is a checklist, and nothing is scheduled
+or sent to Skylar One until every required item is done and you click **Go live**. Work
+down it:
+
+| Item | What to do |
 |---|---|
-| Name | `Skylar One Login Page` |
-| Spec file | `tests/skylar-one/login-page.spec.ts` |
-| Groups | `skylar-one-login-page` |
-| Credentials it may read | `SL1_URL` |
-| Schedule | Every 5 minutes |
+| Spec file | Already **Done** |
+| Name | Click **Ask Playwright for the name**. It reports `Skylar One Login Page`: click **Use this name** |
+| Values | The list already reads `SL1_URL`, because the code reads it. Click **Confirm this list**. The table shows `SL1_URL` as *Provided by the monitor's environment* |
+| Test run | Click **Start a test run** |
+| Fault switch run | Optional: leave it |
+| Group | Type `skylar-one-login-page` and click **Save** |
+| Schedule | Choose **Every 5 minutes** and click **Save** |
 
-> **Type the name exactly as shown, with the same capitals and spaces.** The monitor
-> records each run under the name written inside the test file. If the registered name
-> differs, runs still appear in the monitor's history but Skylar One never receives them.
+> **The name is the one Playwright reports, never one you type.** The monitor files each
+> run under the title written inside the test file, and Skylar One asks for it by that
+> name, so the checklist takes the name from the file.
 
-**Check:** the page reloads and the test is in the list, with Schedule *Every 5 minutes*
-and a **Next run** time. If the form instead says **Not set on this monitor: SL1_URL**,
-the `.env` change in step 4 did not reach the container: fix `.env`, then
-`podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx`.
-If it warns that the name matches no title in the file, the test is registered under the
-wrong name: open it, use **Delete this test** at the bottom of its page, and register it
-again with the name exactly as the warning shows it.
-
-If **Register a test** says no spec files were found and SELinux is enforcing, add `:Z`
-to the volume lines as in step 5's table.
-
-### 7. Run it once
-
-**[Monitor UI]** Open the test and press **Run now**.
-
-**Check:** within a minute the page says *Run finished. Reload to see the result.*
-Reload: the run shows **passed** with one step, *Sign-in page is shown*. (*This test is
-already running* means a scheduled run started first: wait for it, then reload.) If it failed, read the error at the top of the run:
+**Check:** within a minute the test run shows **Passed**, with one step, *Sign-in page is
+shown*. If `SL1_URL` shows **Missing** instead, the `.env` change in step 4 did not reach
+the container: fix `.env`, then
+`podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx`,
+and reload the draft. If the test run failed, its error and a screenshot are shown under
+it:
 
 | Error mentions | Cause | Fix |
 |---|---|---|
-| `ERR_CERT_…` or `certificate` | Your Skylar One uses a self-signed certificate | On the test page, switch on **Ignore TLS errors**, then **Run now** again |
+| `ERR_CERT_…` or `certificate` | Your Skylar One uses a self-signed certificate | Tick **Ignore HTTPS certificate errors** under *Schedule*, **Save**, then **Start a test run** again |
 | `ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_…`, `Timeout` | The host cannot reach Skylar One | Check `SL1_URL`, the host's DNS, and any proxy |
 | `did not show a "Log In" or "Single Sign On" button` | Something answered, but not the Skylar One sign-in page | Open `SL1_URL` in your own browser and compare; check for a trailing path |
 
-A passed run proves the monitor, the browser inside it and the route to Skylar One all
-work. Nothing has reached Skylar One yet.
+When every required item says **Done**, click **Go live**. The test's own page opens,
+saying *This test is live and scheduled*, with a **Next run** time.
+
+If the panel lists no spec files at all and SELinux is enforcing, add `:Z` to the volume
+lines as in step 5's table.
+
+### 7. Run it once
+
+**[Monitor UI]** On the test's page, press **Run now**.
+
+**Check:** within a minute the page says *Run finished. Reload to see the result.*
+Reload: the run shows **passed** with one step, *Sign-in page is shown*. (*This test is
+already running* means a scheduled run started first: wait for it, then reload.) A
+failure here has the same causes as a failed test run in step 6.
+
+The test run in step 6 was only a check: it is not in the test's history and Skylar One
+never sees it. This run is the first one that counts. It proves the monitor, the browser
+inside it and the route to Skylar One all work. Nothing has reached Skylar One yet.
 
 ### 8. Import the PowerPack
 
@@ -311,7 +321,7 @@ the monitor's own certificate.
 3. Press **Run Now** on that Dynamic Application.
 
 The device's name is how it finds its test: the monitor turns `Skylar One Login Page` into
-the group `skylar-one-login-page` you registered in step 6.
+the group `skylar-one-login-page` you gave the test in step 6.
 
 **Check:** the Run Now output lists two indexes,
 `skylar_one_login_page__sign_in_page_is_shown` and `skylar_one_login_page__whole_run`, each
@@ -325,7 +335,7 @@ If the output is empty or shows an error:
 | Connection refused, timeout, or no route | The collector cannot reach the monitor | Check the credential's host and port, and the firewall from step 5. From the collector, `curl -k https://<monitor-host>/api/health` must answer |
 | An empty result | The device name does not match a group | Rename the device to exactly `Skylar One Login Page` |
 | The index is there, but **Status `0`** | The test is failing | Go back to step 7 |
-| Nothing for this test, though the monitor shows it passing | The registered name differs from the name in the file | See the name rule in step 6 |
+| Nothing for this test, though the monitor shows it passing | The test's group is not the device name turned into a group | The test's page lists each of its groups, the device name that finds it, and whether Skylar One has requested it yet |
 
 A virtual device has no availability colour of its own, so "working" means these indexes
 with Status `1` and no open event whose name begins *Synth*. The Duration chart fills in
@@ -343,14 +353,13 @@ the page it checks. Without it, Skylar One keeps showing the last result it rece
 3. **Run Now**.
 
 **Check:** the output lists `Skylar One Login Page` with **Monitor State `ok`** and
-**Monitor Detail `running_to_schedule`**. If the detail says `never_run` although you ran
-the test in step 7, the test has not run under the name you registered: see the name rule
-in step 6.
+**Monitor Detail `running_to_schedule`**. If the detail says `never_run`, the test has had
+no run that counts yet (step 6's test run does not): press **Run now** as in step 7.
 
 **Session 1 is done.** Your Skylar One's sign-in page is checked every 5 minutes, Skylar
 One collects the result, and the tester device watches the monitor itself.
 
-Optional: register **Skylar One Edge** too, which also checks your Skylar One's
+Optional: add **Skylar One Edge** too, the same way, which also checks your Skylar One's
 certificate chain and expiry. Its values are in
 [Chapter 3](03-installing-the-monitor.md#the-starter-tests).
 
@@ -381,29 +390,30 @@ podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --forc
 
 `restart` is not enough; it reuses the container with its old settings.
 
-### 2. Register the Journey test
+### 2. Add the Journey test
 
-**[Monitor UI]** **Tests › Register a test**:
+**[Monitor UI]** On **Tests**, click **Start a draft** next to
+`tests/skylar-one/journey.spec.ts`, and work down its checklist as in Session 1:
 
-| Field | Value |
+| Item | Value |
 |---|---|
-| Name | `Skylar One Journey` |
-| Spec file | `tests/skylar-one/journey.spec.ts` |
-| Groups | `skylar-one-journey` |
-| Credentials it may read | `SL1_URL, SL1_USER, SL1_PASSWORD` |
+| Name | **Ask Playwright for the name**: `Skylar One Journey` |
+| Values | The list reads `SL1_URL, SL1_USER, SL1_PASSWORD`: **Confirm this list** |
+| Group | `skylar-one-journey` |
 | Schedule | Every 10 minutes |
 
-**Check:** no **Not set on this monitor** message. If `SL1_USER` or `SL1_PASSWORD` is
-listed, step 1's recreate did not happen or `.env` has a typo.
+**Check:** all three variables show *Provided by the monitor's environment*. If `SL1_USER`
+or `SL1_PASSWORD` shows **Missing**, step 1's recreate did not happen or `.env` has a typo.
+A password cannot be typed into the draft yet; it always comes from `.env`.
 
-*Credentials it may read* is a safety rule: a test receives only the settings named here.
+The list of variables is a safety rule: a test receives only the variables named there.
 The Login Page test never sees this password.
 
-Then **Run now**. **Check:** four steps pass: *Log in*, *Device inventory loads*,
+Then **Start a test run**. **Check:** four steps pass: *Log in*, *Device inventory loads*,
 *Dashboards page renders*, *Log out*. If *Log in* fails, open the run's screenshot: it
-shows what the browser saw.
+shows what the browser saw. When it passes, click **Go live**.
 
-> **If *Log in* fails, do not run it again and again.** Each run is a real sign-in, and
+> **If *Log in* fails, do not run it again and again.** Each run, a test run included, is a real sign-in, and
 > Skylar One locks out an address after a few failures (by default 3, for an hour, for
 > every account from that address). Fix the cause first: a single sign-on account, a
 > wrong password, or a password-change prompt. The screenshot usually shows which.
@@ -459,23 +469,33 @@ event clear itself.
 
 ## Session 3: your own application
 
-### 1. Copy the starter
+### 1. Start the file
 
-**[Monitor host]** Your tests go in a folder of your own under `tests/`, one level down,
-like the starters. Never edit the starters themselves: an upgrade replaces them.
+**[Your computer]** Create a file named `portal.spec.ts`, and make its first line:
 
-```bash
-mkdir -p tests/expenses
-cp tests/skylar-one/login-page.spec.ts tests/expenses/portal.spec.ts
+```ts
+import { test, expect } from '@synth/fixtures/http-errors.js';
 ```
 
-The folder must be **exactly one level below `tests/`**, because the file's first line
-refers to `../../src/fixtures/`.
+That line gives the test the monitor's version of Playwright's `test` and `expect`, which
+also records HTTP errors.
+
+> **With a shell on the monitor host,** you can start from a starter instead. Your tests
+> go in a folder of your own under `tests/`, one level down, like the starters. Never edit
+> the starters themselves: an upgrade replaces them.
+>
+> ```bash
+> mkdir -p tests/expenses
+> cp tests/skylar-one/login-page.spec.ts tests/expenses/portal.spec.ts
+> ```
+>
+> The folder must be **exactly one level below `tests/`**, because the starter's first
+> line refers to `../../src/fixtures/`. Edit it with `nano tests/expenses/portal.spec.ts`.
 
 ### 2. Change three things
 
-Open the copy (`nano tests/expenses/portal.spec.ts`). Replace everything from the line
-starting `test(` to the end with your own version. For a page at
+Below the first line (in the starter copy, replacing everything from the line starting
+`test(` to the end), write your own test. For a page at
 `https://expenses.example.com` that shows a heading *Expense claims*:
 
 ```ts
@@ -493,40 +513,52 @@ test('Expenses Portal', async ({ page }) => {
 
 The three things you changed:
 
-1. **The test's name**, `'Expenses Portal'`. You will register it under exactly this name.
+1. **The test's name**, `'Expenses Portal'`. This is the name the monitor and Skylar One
+   will know it by: the checklist reads it from here.
 2. **The address**, written straight in. An address is not a secret; passwords are, and
    they always go in `.env` as in Session 2.
 3. **What it expects to see.** Pick something that only appears when the page really
    worked: a heading, a button, a piece of text. `getByRole('heading', …)` finds a heading
    by its text; `getByText('…')` finds any visible text.
 
-Delete the `requireEnv` function if you no longer use it, and update the comment at the
-top so the next reader knows what this test checks.
+Each `test.step()` becomes its own metric in Skylar One. A test with none still runs, but
+Skylar One receives only its whole-run result, and the upload says so.
 
-**Check:** **[Monitor UI]** reload the **Tests** page (the list of files is read when the
-page loads). **Register a test** now offers
-`tests/expenses/portal.spec.ts` in its *Spec file* list. If it does not, check the folder
-depth and that the name ends in `.spec.ts`.
+In a starter copy, delete the `requireEnv` function if you no longer use it, and update
+the comment at the top so the next reader knows what this test checks.
 
-### 3. Register it, under the identical name
+### 3. Add it as a draft
 
-| Field | Value |
+**[Monitor UI]** On **Tests**, open **Add a test from a spec file**. Type `expenses` as
+the **Folder**, choose `portal.spec.ts` as the **Spec file**, and click **Upload and start
+a draft**. The file is stored on the monitor's data volume as
+`uploads/expenses/portal.spec.ts`; no host step is needed.
+
+- **This file was not accepted** lists what stops it being a test at all, with the line.
+  Fix the file and upload it again.
+- **Worth knowing before you schedule this** lists advice, such as a test that asserts
+  nothing. Read it, then click **Continue to the draft**.
+
+With a starter copy under `tests/`, reload **Tests** instead (the list of files is read
+when the page loads) and click **Start a draft** next to `tests/expenses/portal.spec.ts`.
+If it is not listed, check the folder depth and that the name ends in `.spec.ts`.
+
+Then the checklist:
+
+| Item | Value |
 |---|---|
-| Name | `Expenses Portal`, exactly as in `test('…')` |
-| Spec file | `tests/expenses/portal.spec.ts` |
-| Groups | `expenses-portal` |
-| Credentials it may read | Leave empty |
+| Name | **Ask Playwright for the name**: `Expenses Portal` |
+| Values | The list is empty, because the address is written in: **Confirm this list** |
+| Test run | **Start a test run**, and wait for **Passed** |
+| Group | `expenses-portal` |
 | Schedule | Every 5 minutes |
 
-> **The registered name must equal the name in `test('…')`, character for character.**
-> The register form warns you when it does not. The second check is the test's own page:
-> after a run, it must show that run. If the page stays empty while runs happen, the names
-> differ. The **Synthetic Tester** device will not catch this; it reports the test as
-> `ok` with detail `never_run`, which looks the same as a test that has not run yet.
->
-> To fix a mismatch, edit the name inside the file so it matches the registration. Or
-> delete the registration and register again with the name from the file. There is no
-> rename.
+Then **Go live**.
+
+> **The name cannot be changed after Go live.** It is how Skylar One indexes the test.
+> If Playwright reports a name you did not mean, change it inside `test('…')` first: for
+> an upload, use **Replace with a fixed file** on the draft; for a file under `tests/`,
+> edit it on the host. Then click **Check it again**.
 
 **Check:** **Run now** passes, and the test's page shows the run.
 
@@ -547,8 +579,9 @@ with Status `1`.
   to paste and a checklist for reviewing what it writes.
 - **Writing it yourself:** [Chapter 5](05-playwright-and-writing-tests.md) explains the
   parts of a test.
-- **Keeping your tests:** they live in your own folder under `tests/`, which no upgrade
-  touches. If you keep this folder in Git, see the release notes on upgrading by merging.
+- **Keeping your tests:** an uploaded test lives on the monitor's data volume, and a copied
+  one in your own folder under `tests/`. No upgrade touches either. If you keep that folder
+  in Git, see the release notes on upgrading by merging.
 - **Upgrading:** [Chapter 6](06-operating.md#upgrading).
 - **Business Services and the dashboard** for Skylar One: [Chapter 4](04-connecting-skylar-one.md#step-5-the-business-service).
 - **Accounts for colleagues:** **Users** in the left navigation, explained in [Chapter 6](06-operating.md#accounts-and-users).

@@ -44,6 +44,7 @@
 #   Consecutive Failures      Performance Gauge [4]        1      consecutive_failures
 #   Event Text                Label (Always Polled) [104]  2      event_text
 #   Performance Event Text    Label (Always Polled) [104]  3      performance_event_text
+#   Vitals Over Threshold     Performance Gauge [4]        1      vitals_over_threshold
 #
 # Every object selects WHOLE-RUN ROWS ONLY: the filter keeps a row when it
 # carries `transaction_status`, which step rows never do (the key is absent,
@@ -53,7 +54,7 @@
 # is the spelling the specification gives.
 #
 # The index is `step_name`, which on these rows is `{test}__whole_run`, so SL1
-# pairs the seven objects per test and the Steps app's objects stay apart.
+# pairs the eight objects per test and the Steps app's objects stay apart.
 # Transaction Status:
 
 low_code:
@@ -67,7 +68,7 @@ low_code:
         value: "steps[?transaction_status != `null`].{_index: step_name, _value: transaction_status}"
         index: true
 
-# The other six use the same snippet, changing only the jmespath `value:`.
+# The other seven use the same snippet, changing only the jmespath `value:`.
 #
 # Apdex and Apdex Target add a second filter term, because an unscored test
 # sends them as null (present, not omitted) and no SL1 object has ever been
@@ -78,6 +79,13 @@ low_code:
 #
 #   Apdex Target
 #     value: "steps[?transaction_status != `null` && apdex_target != `null`].{_index: step_name, _value: apdex_target}"
+#
+# Vitals Over Threshold is null on the whole-run row of every test whose
+# vitals alert is off (the default), so it filters null too: such a test
+# never has a sample, and its alert can never fire:
+#
+#   Vitals Over Threshold
+#     value: "steps[?transaction_status != `null` && vitals_over_threshold != `null`].{_index: step_name, _value: vitals_over_threshold}"
 #
 # The rest take only the whole-run filter. `runs_below_target` is 0 when
 # unscored, so it is always a number:
@@ -102,7 +110,7 @@ low_code:
 # Label shares a group with the object it labels or with nothing. Event Text
 # and Performance Event Text sit in their own groups (2 and 3) so that neither
 # becomes the other's chart legend; both reach the alerts through `label=`,
-# which works across groups. The five gauges in Group 1 have no Label, so
+# which works across groups. The six gauges in Group 1 have no Label, so
 # their chart legend is the index (`{test}__whole_run`). Confirm in the lab
 # whether that legend is acceptable or a Label is wanted in Group 1.
 #
@@ -143,6 +151,21 @@ low_code:
 #     Formula:  result(o_<runs_below_target>, label='o_<performance_event_text>') < t_<runs below target> and active(a_<apdex below target>)
 #     Message:  Synthetic transaction back on its performance target: %L
 #
+#   Synth: page vitals poor             Maintain State: Yes
+#     Formula:  result(o_<vitals_over_threshold>, label='o_<performance_event_text>') >= t_<runs below target> and o_<consecutive_failures> == 0
+#     Message:  Synthetic transaction pages are loading poorly: %L
+#
+#   Synth: page vitals recovered        Maintain State: No
+#     Formula:  result(o_<vitals_over_threshold>, label='o_<performance_event_text>') < t_<runs below target> and active(a_<page vitals poor>)
+#     Message:  Synthetic transaction pages are loading normally again: %L
+#
+# The vitals pair exists only for a test whose vitals alert an Admin switched
+# on (its Performance tab): `vitals_over_threshold` counts consecutive
+# scheduled runs in which some step's median page vital was past its "poor"
+# line. Vitals are diagnostics first, so this is off by default and reuses
+# the same K rather than adding a threshold. It labels with Performance Event
+# Text because the Performance tab is where the vitals by step are shown.
+#
 # `transaction_status` is the run's OWN status. The Steps app's `status` on
 # the same row stays 1 when a named step already reports the failure, so that
 # one failure is one step event; this app reads the run's status directly and
@@ -172,6 +195,8 @@ low_code:
 #   Synth: transaction recovered       Healthy  message %M   auto-clears "Synth: transaction failed"
 #   Synth: Apdex below target          Minor    message %M   expiry 30 min
 #   Synth: Apdex back on target        Healthy  message %M   auto-clears "Synth: Apdex below target"
+#   Synth: page vitals poor            Minor    message %M   expiry 30 min
+#   Synth: page vitals recovered       Healthy  message %M   auto-clears "Synth: page vitals poor"
 #
 # Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
 # evaluate alerts.

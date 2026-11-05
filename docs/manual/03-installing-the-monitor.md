@@ -167,30 +167,38 @@ the certificate valid and not near expiry, does the origin answer, does the logi
 render. *Journey* signs in as a person would, so it catches a broken login or a UI that
 loads but shows nothing.
 
-The spec files are already in `tests/skylar-one/`. **Register** them so the scheduler
-runs them. Start with *Login Page*; the others can follow at any time. Registration names the credentials each test may receive; a test is given
-nothing it does not declare.
+The spec files are already in `tests/skylar-one/`. Add each one as a test so the scheduler
+runs it. Start with *Login Page*; the others can follow at any time. Each test names the
+variables it may receive; a test is given nothing it does not declare.
 
-**In the web UI:** open **Tests › Register a test** and fill in, for each starter:
+**In the web UI**, as an Admin: on **Tests**, click **Start a draft** next to the starter's
+file. The draft is a checklist, and nothing runs on a schedule until you click **Go live**:
 
-| Field | Skylar One Login Page | Skylar One Edge | Skylar One Journey |
+| Item | Skylar One Login Page | Skylar One Edge | Skylar One Journey |
 |---|---|---|---|
-| Name | `Skylar One Login Page` | `Skylar One Edge` | `Skylar One Journey` |
-| Spec file | `tests/skylar-one/login-page.spec.ts` | `tests/skylar-one/edge.spec.ts` | `tests/skylar-one/journey.spec.ts` |
-| Groups | `skylar-one-login-page` | `skylar-one-edge` | `skylar-one-journey` |
-| Credentials it may read | `SL1_URL` | `SL1_URL, SL1_ALLOW_SELF_SIGNED` | `SL1_URL, SL1_USER, SL1_PASSWORD` |
+| Name (**Ask Playwright for the name**) | `Skylar One Login Page` | `Skylar One Edge` | `Skylar One Journey` |
+| Values (**Confirm this list**) | `SL1_URL` | `SL1_URL, SL1_ALLOW_SELF_SIGNED` | `SL1_URL, SL1_USER, SL1_PASSWORD` |
+| Test run | One step passes | Four steps pass | Four steps pass |
+| Group | `skylar-one-login-page` | `skylar-one-edge` | `skylar-one-journey` |
 | Schedule | Every 5 minutes | Every 5 minutes | Every 10 minutes |
 
-> **Type the name exactly as shown.** The name must match the title inside the spec file,
-> character for character. If it does not, runs still appear in the monitor's own UI but
-> Skylar One never receives them. The form warns you when the name matches no title in
-> the file.
+The name is the title Playwright reports for the file, so it always matches what the runs
+are filed under, and what Skylar One asks for. A variable set in `.env` shows as
+*Provided by the monitor's environment*. One that is not shows **Missing**, and the test
+run waits until it has a value: add it to `.env` and recreate the container, type a value
+into the draft (settings only, never a password), or click **Use the spec's default**.
+For *Edge*, `SL1_ALLOW_SELF_SIGNED` is usually left to the spec's default.
 
-If a name you list is not set on this monitor, the form says so after registering.
-That is usually a typo, or a variable not yet added to `.env`.
+A test run is a real run of the test that nothing counts: it is not in the test's history
+and Skylar One never sees it. A test run that fails shows its error, its steps and a
+screenshot. If the failure is expected, an Admin can accept it with a one-line reason;
+the test then goes live marked **Never passed** until a run passes.
 
-**Or with the API**, which is the same thing scripted. It needs an Admin session, so sign in
-first and keep the cookie (a form post, not JSON):
+**Or with the API**, for scripts. It skips the checklist: nothing reads the name from the
+file or proves a run passes, so the name must equal the title inside the spec, character
+for character, or its runs are filed under the title and neither the test's page nor
+Skylar One shows them. It needs an Admin session, so sign in first and keep the cookie (a
+form post, not JSON):
 
 ```bash
 curl -k -c jar.txt -X POST https://localhost/login --data-urlencode 'username=<you>' --data-urlencode 'password=<your password>'
@@ -224,7 +232,7 @@ Each call answers with the next run time, and `env_not_set` lists any declared n
 monitor does not have. A `warnings` entry means the name matches no title in the file
 ([API reference](../api.md#post-apitests--admin)).
 
-Within one interval the registered tests appear on **Overview** with their first results. To see a
+Within one interval the new tests appear on **Overview** with their first results. To see a
 run immediately, open the test and use **Run now**.
 
 ### Checking what SL1 will see

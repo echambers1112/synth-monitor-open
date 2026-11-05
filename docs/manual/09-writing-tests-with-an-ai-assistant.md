@@ -72,10 +72,10 @@ Sign-in: <"none", or: username <name>, password <password>. The account locks af
 Rules for the file. They come from the monitor it will run on; follow all of them.
 
 1. One file, saved as <folder>/<name>.spec.ts, where <folder> is a short lower-case name
-   for the application. It will sit one folder below the monitor's tests/ directory.
+   for the application.
 2. First line, exactly:
-   import { test, expect } from '../../src/fixtures/http-errors.js';
-   Do not change this path, and do not try to run the file locally: this import only
+   import { test, expect } from '@synth/fixtures/http-errors.js';
+   Do not change this import, and do not try to run the file locally: it only
    resolves on the monitor. Prove the journey in your browser instead.
 3. Exactly one test(...), and its title is exactly the Test name above, character for
    character. The monitor files results under this title.
@@ -104,8 +104,8 @@ Rules for the file. They come from the monitor it will run on; follow all of the
 10. Start the file with a comment saying what the test checks, in plain words, and
     listing the settings it reads.
 
-When you are done, show me the file, then give me these four values for registering it:
-the test name, the file path under tests/, a group name (lower-case, hyphens, usually the
+When you are done, show me the file, then give me these four values for adding it to the monitor:
+the test name, the file name as <folder>/<name>.spec.ts, a group name (lower-case, hyphens, usually the
 test name), and the comma-separated list of settings it reads.
 ```
 
@@ -119,7 +119,9 @@ Read the file before it goes anywhere near the monitor. Every item here is somet
 assistant gets wrong often enough to check every time.
 
 - [ ] **The title.** `test('…')` matches the name you gave, exactly.
-- [ ] **The first line** is the import from `'../../src/fixtures/http-errors.js'`.
+- [ ] **The first line** is the import from `'@synth/fixtures/http-errors.js'`. (The older
+      relative `'../../src/fixtures/http-errors.js'` also works in `tests/`, but not in an
+      upload.)
 - [ ] **Each step proves something.** Every `test.step` ends in an `expect(…)`, and what it
       expects only appears when the step really worked. Ask: *would this still pass if
       the page showed an error?* If yes, it is not proof.
@@ -136,7 +138,7 @@ assistant gets wrong often enough to check every time.
 
 Uploading a file through the monitor's web UI (which needs sign-in configured) checks a
 few of these mechanically: it refuses a file that is not a test at all, and warns on a test
-with no assertions, fixed waits, fragile locators, or a literal password. The rest of this
+with no assertions, no `test.step()`, fixed waits, fragile locators, or a literal password. The rest of this
 list is yours to check.
 
 ## Putting it on the monitor
@@ -151,37 +153,45 @@ list is yours to check.
    ```
 
    Keep the password in single quotes, so a `$` or `#` in it reaches the test unchanged.
+   A setting that is not secret, such as the address, can be typed into the draft in
+   step 3 instead; a password always goes in `.env`.
 
    ```bash
    podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx
    ```
 
-2. **The file.** **[Your computer]** Copy it to the monitor host, into a folder of your
-   own under `tests/`, at the same depth as the starters:
+2. **The file.** **[Monitor UI]** As an Admin, on **Tests**, open **Add a test from a spec
+   file**, type `expenses` as the folder, choose `portal.spec.ts`, and click **Upload and
+   start a draft**. No host step is needed: the monitor stores it on its data volume, as
+   `uploads/expenses/portal.spec.ts`. Any advice it gives is listed before you continue
+   to the draft.
+
+   Or, with a shell on the host, copy it into a folder of your own under `tests/`, at the
+   same depth as the starters, then reload **Tests** and click **Start a draft** beside it:
 
    ```bash
    ssh you@monitor-host mkdir -p synth-monitor/tests/expenses
    scp expenses/portal.spec.ts you@monitor-host:synth-monitor/tests/expenses/
    ```
 
-   On Windows, WinSCP does the same. Then reload the monitor's **Tests** page, so its list
-   of files includes the new one. (An Admin can also upload it on the **Tests** page,
-   but the monitor then needs to write to `tests/`: give it the same
-   ownership as `data/`, as in [`PODMAN-DEPLOY.md`](../../PODMAN-DEPLOY.md#create-the-data-directory-first-owned-by-uid-1000).)
+   On Windows, WinSCP does the same.
 
-3. **Register it.** **[Monitor UI]** **Tests › Register a test**, with the four values the
-   assistant gave you. The name goes in exactly as in the file; the form warns you if it
-   does not match. *Credentials it may read* is the list of settings.
+3. **The checklist.** On the draft, **Ask Playwright for the name**: it should report the
+   name the assistant gave you. Under *Values*, the list is pre-filled with the settings
+   the code names: compare it with the assistant's list, then **Confirm this list**. Then
+   the group and the schedule.
 
-   **Check:** no *Not set on this monitor* message, and no warning about the name.
+   **Check:** no variable shows **Missing**.
 
-4. **Run it.** Open the test and press **Run now**.
+4. **The test run.** Click **Start a test run**.
 
-   **Check:** every step passes. If one fails, the run page shows the error and a
+   **Check:** every step passes. If one fails, the draft shows the error and a
    screenshot. Paste the error into the assistant and ask it to fix that step; it can
    open the page again to see what changed. The monitor's browser is a fresh one every
    time, with no saved cookies, so a step that worked in the assistant's browser can meet
-   a cookie banner or a first-visit prompt here. The screenshot shows it.
+   a cookie banner or a first-visit prompt here. The screenshot shows it. An uploaded
+   file that the assistant fixed goes back in with **Replace with a fixed file**, and then
+   needs a new test run. When it passes, click **Go live**.
 
 5. **Its device.** **[Skylar One]** Create a virtual device named after the group, align
    **Synth Monitor: Steps**, and **Run Now**, as in
@@ -204,7 +214,7 @@ Claude:  [opens the sign-in page in its browser]
          [writes expenses/portal.spec.ts]
          Register it with:
            Name: Expenses Portal
-           File: tests/expenses/portal.spec.ts
+           File: expenses/portal.spec.ts
            Group: expenses-portal
            Settings: EXPENSES_URL, EXPENSES_USER, EXPENSES_PASSWORD
 ```

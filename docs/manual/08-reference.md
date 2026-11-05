@@ -17,6 +17,7 @@ All of these are set in `.env` on the monitor host. Recreate the monitor after a
 | `TESTS_DIR` | `/app/tests` | Where specs are discovered. Must match the `tests` volume mount |
 | `PLAYWRIGHT_IGNORE_HTTPS_ERRORS` | `false` | Global target-certificate bypass. Prefer the per-test TLS toggle |
 | `DEBUG_BIND_ADDRESS` | `127.0.0.1` | Interface the `debug` service publishes on |
+| `SYNTH_WEB_VITALS` | unset (capture on) | `off` turns Web Vitals capture off for every test. Any other value is logged at start and leaves capture on. Delivered to every test whatever its `env_scope` ([Chapter 6 › Web Vitals](06-operating.md#web-vitals)) |
 | `TRUSTED_PROXY_ADDRS` | the address `nginx` resolves to | Proxy addresses whose `X-Real-IP` header names the client for rate limiting and sign-in throttling. Set it only when the reverse proxy is not the bundled `nginx` service; entries that are not IP addresses are logged and ignored |
 
 ### Starter tests
@@ -68,8 +69,9 @@ of each test in the group, plus one whole-run row per test.
 | `apdex_target` | number or null | **Whole-run row only.** The target that score was judged against. Null together with `apdex`. T is never sent |
 | `runs_below_target` | number | **Whole-run row only.** How many of the newest scored runs in a row scored below their own target. `0` when unscored |
 | `performance_event_text` | string | **Whole-run row only.** `display_name`, plus ` - <SYNTH_PUBLIC_URL>/ui/tests/<test>/performance` when configured. Byte-stable like `event_text` |
+| `vitals_over_threshold` | number or null | **Whole-run row only.** How many of the newest scheduled runs in a row, within the window N, had some step's page vital above its *poor* line. Null unless an Admin switched on the test's vitals alert. Independent of Apdex scoring |
 
-Step rows never carry the five whole-run fields, not even as null, so a Dynamic
+Step rows never carry the six whole-run fields, not even as null, so a Dynamic
 Application selects whole-run rows by the presence of `transaction_status`. The
 Transactions application does exactly that.
 
@@ -92,17 +94,17 @@ Full detail: [`api.md`](../api.md#sl1-integration).
 
 v0.7 is in preparation: it is built in the SL1 lab and attached to a release once proven by
 delete-and-reinstall. v0.6, the current file, contains everything below except the
-*Transactions* application, its threshold, its four alerts and its four event policies.
+*Transactions* application, its threshold, its six alerts and its six event policies.
 
 | Type | Name | Notes |
 |---|---|---|
 | Dynamic Application | Synth Monitor: Steps | Snippet Performance, 5 min. Objects: Duration, Step Name, Status, Consecutive Failures (group 1), Event Text (group 2). Definition: [`sl1-dynamic-app.yml`](../sl1-dynamic-app.yml) |
 | Dynamic Application | Synth Monitor: Monitor Health | Snippet Configuration, 5 min. Objects: Test Name, Monitor State, Monitor Detail, Seconds Since Last Run. Definition: [`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml) |
-| Dynamic Application | Synth Monitor: Transactions | Snippet Performance, 5 min, whole-run rows only. Objects: Transaction Status, Apdex, Apdex Target, Runs Below Target, Consecutive Failures (group 1), Event Text (group 2), Performance Event Text (group 3). Definition: [`sl1-transactions-app.yml`](../sl1-transactions-app.yml) |
+| Dynamic Application | Synth Monitor: Transactions | Snippet Performance, 5 min, whole-run rows only. Objects: Transaction Status, Apdex, Apdex Target, Runs Below Target, Consecutive Failures, Vitals Over Threshold (group 1), Event Text (group 2), Performance Event Text (group 3). Definition: [`sl1-transactions-app.yml`](../sl1-transactions-app.yml) |
 | Threshold | Slow step (s) | On *Synth Monitor: Steps*. Decimal, default **10**, overridable per device |
 | Threshold | Runs below target (K) | On *Synth Monitor: Transactions*. Integer, default **3**, overridable per device |
-| Alerts | 12 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again · transaction failed (2 in a row) / recovered · Apdex below target (K in a row, not while failing) / back on target |
-| Event policies | Synth: step failed (Major) · Synth: step recovered (Healthy) · Synth: step slow (Minor) · Synth: step back under threshold (Healthy) · Synth tester: test stale (Major) · Synth tester: test back on schedule (Healthy) · Synth tester: vault unreachable (Major) · Synth tester: vault reachable again (Healthy) · Synth: transaction failed (Major) · Synth: transaction recovered (Healthy) · Synth: Apdex below target (Minor) · Synth: Apdex back on target (Healthy) | Each Healthy policy auto-clears its Major or Minor. Majors and Minors expire 30 minutes after their index stops reporting. Each carries a write-up |
+| Alerts | 14 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again · transaction failed (2 in a row) / recovered · Apdex below target (K in a row, not while failing) / back on target · page vitals poor (K in a row, not while failing; tests with the vitals alert on) / recovered |
+| Event policies | Synth: step failed (Major) · Synth: step recovered (Healthy) · Synth: step slow (Minor) · Synth: step back under threshold (Healthy) · Synth tester: test stale (Major) · Synth tester: test back on schedule (Healthy) · Synth tester: vault unreachable (Major) · Synth tester: vault reachable again (Healthy) · Synth: transaction failed (Major) · Synth: transaction recovered (Healthy) · Synth: Apdex below target (Minor) · Synth: Apdex back on target (Healthy) · Synth: page vitals poor (Minor) · Synth: page vitals recovered (Healthy) | Each Healthy policy auto-clears its Major or Minor. Majors and Minors expire 30 minutes after their index stops reporting. Each carries a write-up |
 | Dashboard | Synthetic Monitoring | Five widgets: two service tiles, active events, checks, step duration |
 | Service template | Synthetic Monitor: Skylar One | Business → IT → Edge, Journey, Synthetic Tester Device Services, selecting devices by name |
 | Execution environment | Low-code Tools v104 | Carried in the PowerPack. Accounts for most of its 19 MB |
@@ -122,10 +124,11 @@ delete-and-reinstall. v0.6, the current file, contains everything below except t
 | POST | `/api/tests` | **Admin** |
 | POST | `/api/tests/:name/run` | **Operator** |
 | PATCH | `/api/tests/:name/enabled`, `…/ignore-https-errors`, `…/documentation-url` | **Operator** |
-| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target` | **Admin** |
+| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target`, `…/vitals-alert` | **Admin** |
+| PUT / DELETE | `/api/tests/:name/vitals-thresholds/:step` (set, or reset to the defaults) | **Admin** |
 | PUT | `/api/settings/performance` | **Admin** |
 | DELETE | `/api/tests/:name` | **Admin** |
-| POST | `/api/specs` | **Admin** |
+| POST / PUT / DELETE | `/api/specs` (upload, replace, delete an uploaded spec) | **Admin** |
 | GET / PATCH | `/api/users`, `/api/users/:guid/role` | **Admin** |
 | POST | `/api/users`, `/api/users/:guid/reset-password`, `…/disable`, `…/enable` | **Admin** |
 | DELETE | `/api/users/:guid` | **Admin** |
@@ -167,6 +170,7 @@ own build. Details: [Sign-in reference › The account command](../reference/aut
 | `/ui/` gives 404 | The route is `/ui` with no trailing slash | Use `https://<host>/ui` |
 | Event links point at the wrong host | `SYNTH_PUBLIC_URL` unset or stale | Set it to the address people use. The **Deployment** page confirms it |
 | Sign-in shows "Invalid username or password" for everyone | Gating group or directory configuration | Check the startup probe lines in the log. See [Sign-in reference › Recovering from a lockout](../reference/authentication.md#recovering-from-a-lockout) |
+| **Performance** tab says *No Web Vitals: capture off or unavailable* | `SYNTH_WEB_VITALS=off`, or the spec imports `test` from `@playwright/test` rather than the monitor's fixture | The **Deployment** page's *Web Vitals capture* row; the spec's imports |
 | One built-in user keeps failing with the right password | Someone guessed at the account 100 times; it is suspended for 15 minutes | Wait, use a browser that has signed in to it before, or have an Admin reset it |
 
 For SL1-side problems, see [Chapter 4 › Troubleshooting](04-connecting-skylar-one.md#troubleshooting).

@@ -85,7 +85,7 @@ sign-ins: [Sign-in reference › Web UI Authentication](../reference/authenticat
 |---|---|
 | **Viewer** | Read everything (results, history, screenshots), except failure traces |
 | **Operator** | Plus act on existing tests: run now, pause, TLS toggle, documentation link, and download traces |
-| **Admin** | Plus change what tests *are* (schedules, registering, uploading, deleting) and who may do what (roles) |
+| **Admin** | Plus change what tests *are* (drafts and Go live, uploading, schedules, settings, deleting) and who may do what (roles) |
 
 Controls a tier cannot use are not shown. Every action is also enforced on the server, so
 hiding a button is never the protection. Role changes, disabling and password resets take
@@ -94,9 +94,15 @@ every request. Sessions last eight hours. Signing out ends only the session in t
 browser; deleting `data/session.key` and restarting signs everyone out.
 
 **Uploading a test spec is an Admin action, and so is anything a spec can do.** A spec is
-code that runs inside the monitor, with access to its database, so a person who can add a
-spec — by upload, or by writing to the host's `tests/` directory — can do anything an Admin
-can, including changing accounts. Grant Admin, and write access to `tests/`, accordingly.
+arbitrary code that runs as the monitor, with access to its database and its session key,
+so a person who can add or change a spec (by upload or replacement in the UI, or by
+writing to the host's `tests/` directory or to `data/specs/`, where uploads are stored) can
+do anything an Admin can, including changing accounts. The upload checks a file's shape,
+not its intent. Grant Admin, and write access to `tests/` and `data/`, accordingly.
+
+Drafts are Admin-only for the same reason, and so is everything a draft's test run
+produces, its screenshot included: a test run executes the spec exactly as a scheduled
+run would. Test runs are kept out of the test's history, the Failures page and Skylar One.
 
 ## Credentials and tests
 
@@ -106,7 +112,7 @@ Where a test's credentials can live, and what protects them:
 |---|---|---|
 | `.env` on the monitor host | Plaintext, readable by the account running the container | Only the test runs that **declare** each variable in `env_scope` |
 | CyberArk (optional, below) | In the vault | Fetched per run into memory, then only to that run |
-| The database | **Never** for target credentials. It holds built-in users' password **hashes** (Argon2id), never a password | n/a |
+| The database | **Never** for target credentials. It holds the per-test **settings** an Admin types into a draft or a test's *Settings* (an address, a switch), which Admins can read; the monitor refuses a password or key there. It also holds built-in users' password **hashes** (Argon2id), never a password | Settings: only the test they belong to |
 | `data/session.key` | The key that encrypts sign-in sessions, file mode `0600`, beside the database | The monitor only. A copy of `./data` with it can forge a session, so treat backups as secrets |
 | Stored errors and step titles | **Redacted.** A test's own secret values are removed in literal, URL-encoded and form-encoded spellings before anything is written | n/a |
 | Failure **traces** | **Not redacted.** A trace records what the test typed | Operators and Admins only, by download. Files `0600` in a `0700` directory. At most two per test |

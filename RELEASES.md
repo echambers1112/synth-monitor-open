@@ -4,6 +4,124 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.20.0
+
+This release also carries v0.19.0 and v0.18.0, which were not released on their own. Their
+notes follow this one. If you are upgrading from v0.17.0 or earlier, read all three.
+
+**Edit a test's code from the browser.** An Admin can now fix a live test without a shell on
+the host. On a test's **Source** tab, **Edit** opens its code. **Save and test** runs the
+new code once with the test's own values, and the test keeps running its current code
+until the change passes. When the run passes, the change goes live. When it fails, the tab
+shows the error and the screenshot, and you can run it again, discard the change, or accept
+it with a one-line reason. Every version that went live is kept and can be restored.
+[Chapter 5](docs/manual/05-playwright-and-writing-tests.md#editing-a-live-tests-code) walks through it. Editing is
+Admin only, because a spec is code that runs inside the monitor.
+
+- **A test that runs from `tests/` moves onto the monitor's own copy** the first time an
+  edit to it goes live. The copy is stored under `data/specs/`, and the file in `tests/` on
+  the host is left as it was and is no longer used. The Source tab says so. From then on
+  the monitor owns that test's code: re-running the seed keeps the monitor's copy and
+  prints a warning.
+- **A change's test run takes the test's place in the schedule.** A scheduled run that
+  falls inside a test run is skipped, at most once per save.
+
+**Deleting a test now also deletes its uploaded spec file**, unless another test or a
+draft uses it. Before, the file stayed in `data/specs/` with nothing pointing at it. The
+delete panel says what will happen to the file before you confirm, and offers the test's
+code as a download first. A file in the host's `tests/` folder is never removed. The panel
+names it so you can remove it on the host yourself.
+
+**Two API changes for scripts.** Both are additions, except the first for a script that
+replaces a live test's file:
+
+- `PUT /api/specs` on a file a live test uses now answers `202` and creates a waiting change
+  that has to pass a test run, instead of replacing the file at once. Any other file is
+  replaced as before.
+- `DELETE /api/tests/:name` responses add a `specFile` field saying what happened to the
+  file. A new Admin route, `GET /api/tests/:name/spec`, downloads a test's code.
+
+See [docs/api.md](docs/api.md).
+
+**Database migration to schema 20.** It runs on first start. Back up `data/` before
+upgrading. The migration only adds two tables and one column on `tests`, and no existing row
+is rewritten. Rolling back to an earlier image works, with one catch for edited tests:
+[Chapter 6 › Upgrading](docs/manual/06-operating.md#upgrading) explains it.
+
+**No `.env` or compose change**, and Skylar One needs no change. **PowerPack 0.6 ships with
+this release**, the same file and checksum as v0.16.0 and v0.17.0.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
+After starting, `/api/health` should report `"version":"v0.20.0"` and
+`"schema_version":20`. Sign in as an Admin and open **Deployment**: *Spec uploads* should
+read *ok*. On any test's **Source** tab, **Edit** should be available.
+
+## v0.19.0 (not released on its own; included in v0.20.0)
+
+**Web Vitals by step.** Every run now records how each page it loads performs: time to first
+byte, first and largest contentful paint, layout shift, and interaction delay. The values
+are recorded for each step, with no change to your specs, as long as they import `test` from
+the monitor's fixture as the starters do. A test's **Performance** tab shows them by step,
+and each page load is listed under its run.
+[Chapter 6 › Web Vitals](docs/manual/06-operating.md#web-vitals) explains what the values
+mean and what they cannot see.
+
+- **An optional vitals alert, per test.** An Admin can switch it on from a test's
+  Performance tab and set the *poor* line per step. Skylar One then receives
+  `vitals_over_threshold` on the test's whole-run row. It is off by default, and nothing
+  reaches Skylar One for a test that leaves it off. The alert that reads it, *Synth: page
+  vitals poor*, is defined for PowerPack 0.7 and is not in 0.6.
+- **Capture can be switched off** for the whole deployment with `SYNTH_WEB_VITALS=off` in
+  `.env`. The **Deployment** page has a new *Web Vitals capture* row.
+- **Capture never changes a run's result.** If it cannot start, the test runs without it.
+- **Page addresses are stored without their query string or fragment**, because those can
+  carry tokens.
+
+**Database migration to schema 19.** It runs on first start, only adds tables and columns,
+and needs nothing to roll back.
+
+## v0.18.0 (not released on its own; included in v0.20.0)
+
+**Add a test from the browser.** An Admin can now add a test without a shell on the host:
+on **Tests**, **Add a test from a spec file** uploads one, and **Start a draft** next to a
+file already in `tests/` starts from that.
+
+- **Every new test starts as a draft.** Its page is a checklist: the file, its name, its
+  values, a passing test run, an optional check that the test can fail, its group and its
+  schedule, then **Go live**. Nothing is scheduled before that. Chapter 0 and
+  [Chapter 5](docs/manual/05-playwright-and-writing-tests.md#getting-a-test-onto-the-monitor)
+  walk through it.
+- **The name is never typed.** It is the test title Playwright reads from the file, so the
+  name Skylar One receives always matches the test.
+- **A test run is not a result.** Draft runs are never sent to Skylar One and never appear
+  in run history, Failures or Activity.
+- **The test page shows each group's Skylar One device name** and whether Skylar One has
+  requested that group yet. *Requested* means it asked, not that it stored anything.
+- **Passwords still come from `.env`.** A draft refuses a value marked secret until the
+  monitor has a secret store.
+
+**Uploads now work on every documented install.** Uploaded specs are stored in
+`data/specs/`, beside the database, instead of the `tests/` folder, which the container
+cannot write on a rootless Podman install. No change is needed. Include `data/specs/` in
+your backups of `data/`. The **Deployment** page has a new *Spec uploads* row: *ok*, or
+*broken* with the folder named. Uploading, replacing and deleting specs are Admin only.
+
+**Database migration to schema 18.** It runs on first start. Back up `data/` before
+upgrading. The migration only adds four tables and two columns on `tests`; no existing row is
+rewritten. A v0.16.0 or v0.17.0 image can still open the migrated database if you roll
+back, but a test whose spec was uploaded fails on v0.16.0 or v0.17.0, which do not read
+`data/specs/`.
+
+**No `.env` or compose change**, and Skylar One needs no change. **PowerPack 0.6 ships with
+this release**, the same file and checksum as v0.16.0 and v0.17.0.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
+After starting, `/api/health` should report `"version":"v0.18.0"` and
+`"schema_version":18`. Sign in as an Admin and open **Deployment**: *Spec uploads* should
+read *ok*.
+
 ## v0.17.0
 
 **Transaction performance targets.** Each scheduled run is now scored with

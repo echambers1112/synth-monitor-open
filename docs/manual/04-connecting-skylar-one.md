@@ -212,6 +212,7 @@ Break the address instead, so no login is ever attempted:
 | **Synth tester: vault unreachable** | Major | A test's credentials could not be retrieved from CyberArk | *Synth tester: vault reachable again* |
 | **Synth: transaction failed** (v0.7) | Major | The latest run itself failed (`transaction_status` is 0) and the test has failed **2+ runs in a row** | *Synth: transaction recovered*: the next run passes. Also expires 30 minutes after the test stops reporting |
 | **Synth: Apdex below target** (v0.7) | Minor | The test's newest scored runs have scored below their Apdex target **K runs in a row**, K being the **Runs below target (K)** threshold (3 by default), **and the test is not failing** (`consecutive_failures` is 0). While a transaction fails, its Major speaks and this Minor stays quiet | *Synth: Apdex back on target*: the streak is under K. Also expires 30 minutes after the test stops reporting |
+| **Synth: page vitals poor** (v0.7) | Minor | Only for a test whose **vitals alert** an Admin switched on (its Performance tab). The test's newest scheduled runs have had some step's page vital above its *poor* line **K runs in a row**, the same K, **and the test is not failing**. Like the Apdex Minor, it yields to the failure Major | *Synth: page vitals recovered*: the streak is under K. Also expires 30 minutes after the test stops reporting |
 
 Each event names its test (and step), and each policy carries a write-up covering what it
 means, likely causes, what to check first and how it clears. It shows in the event's
@@ -238,6 +239,13 @@ The Apdex alerts need scoring to be on. The monitor scores nothing until an Admi
 deployment default T and target on the **Performance targets** page; until then the
 Transactions application collects the run status and the failure alert works, but the
 Apdex objects receive no samples. Manual runs (*Run now*) are never scored.
+
+The vitals alert does not need scoring: it works whether or not performance defaults are
+set. It is off for every test until an Admin switches it on, and until then SL1 receives no
+vitals value for that test, so the *Vitals Over Threshold* object has no samples and the
+alert cannot raise. The values behind it, and what they cannot see, are in
+[Chapter 6 › Web Vitals](06-operating.md#web-vitals). Turning capture off for the
+deployment (`SYNTH_WEB_VITALS=off`) ends every streak, which clears the alert.
 
 ### Tuning the slow-step threshold
 
@@ -291,8 +299,9 @@ were present. What is still unproven:
   tree came back intact. It was instantiated successfully on the system it was built on.
 - **The virtual devices are a generic class.** A dedicated device class with automatic
   discovery is planned.
-- **The Transactions application and its four alerts** (*Synth: transaction failed* /
-  *recovered*, *Synth: Apdex below target* / *back on target*) are defined for PowerPack
+- **The Transactions application and its six alerts** (*Synth: transaction failed* /
+  *recovered*, *Synth: Apdex below target* / *back on target*, *Synth: page vitals poor* /
+  *recovered*) are defined for PowerPack
   v0.7 ([`sl1-transactions-app.yml`](../sl1-transactions-app.yml)) and have not yet been
   raised on a live SL1. The v0.7 lab run proves them, on a slowed target and a forced
   failure, before the PowerPack is exported.

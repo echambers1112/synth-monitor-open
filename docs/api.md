@@ -122,7 +122,7 @@ credentials, or exists to create the session:
 | Path | Why it is exempt |
 |---|---|
 | `GET /api/health` | The container's `HEALTHCHECK`. Gating it makes Docker restart a healthy container. |
-| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). |
+| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. |
 | `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
 | `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
@@ -222,6 +222,14 @@ every synthetic device, because a readable device name finds its group:
 
 An unknown group is not an error — it returns an empty `steps` array and
 `seconds_since_last_run: null`.
+
+**A request for a group that exists is recorded**, at most once a minute per
+group, so a test's page can say whether SL1 has asked for it yet ("Last
+requested by SL1", or "Waiting for SL1" with the device name to create). It is
+this route's only write, and it never fails the response. Because the route
+needs no sign-in, anyone who can reach the monitor can make a group look
+requested: the record means *requested*, never *collected*. Drafts and test
+runs never appear in this response.
 
 ```json
 {
@@ -370,7 +378,8 @@ alerts read none of them.
   "apdex": 0.8125,
   "apdex_target": 0.85,
   "runs_below_target": 3,
-  "performance_event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/performance"
+  "performance_event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/performance",
+  "vitals_over_threshold": null
 }
 ```
 
@@ -406,6 +415,19 @@ alerts read none of them.
   score does, and a stable message is what lets the event auto-clear. Capped
   like `event_text`; the link is never cut. Without a public URL it is the
   `display_name` alone.
+- **`vitals_over_threshold`** (number or `null`, schema 19) — how many of the
+  newest **scheduled** runs in a row, counting from the newest and capped at
+  the deployment's window N, were *over*: some top-level step's median value
+  for some Web Vital was above that step's *poor* threshold. Each run's verdict
+  is decided once, when the run is written, against the thresholds then in
+  force, and never rescored. A run with no captured page load inside a step,
+  or with capture off, ends the streak. It is `null` — present, not omitted —
+  unless an Admin switched on the test's vitals alert
+  ([`PATCH /api/tests/:name/vitals-alert`](#patch-apitestsnamevitals-alert--admin)),
+  so a test whose alert is off sends no value. Independent of Apdex scoring:
+  it counts with or without a deployment default T and target. The
+  Transactions application filters `null` in its jmespath, and its "page
+  vitals poor" alert is `vitals_over_threshold >= K` with the same K.
 
 This widens what an unauthenticated caller can read: a test's current score,
 target and below-target streak are visible to anyone who can poll this
@@ -413,7 +435,8 @@ endpoint. That is accepted on the same basis as the endpoint itself — it is
 the SL1 contract and SL1 polls with no credentials — and because the fields
 carry no credential, no secret, and no name or topology beyond what the step
 rows already expose. T is not sent, and a score is a ratio over the test's
-own outcomes. The judgment is recorded beside `/api/monitor/status` under
+own outcomes. `vitals_over_threshold` is a count of the same kind; no page URL
+or vital value leaves the monitor. The judgment is recorded beside `/api/monitor/status` under
 [Paths reachable without a session](#paths-reachable-without-a-session).
 
 This endpoint needs no session, so the configured public URL is visible to
@@ -583,6 +606,11 @@ milliseconds, as stored; the write routes take seconds** — `apdex_t_s` on
 [`PATCH /api/tests/:name/performance-target`](#patch-apitestsnameperformance-target--admin)
 and `default_t_s` on [`PUT /api/settings/performance`](#put-apisettingsperformance--admin).
 
+A test row also carries **`vitals_alert`** (schema 19): `1` when an Admin has
+switched on its vitals alert, else `0`. It is set through
+[`PATCH /api/tests/:name/vitals-alert`](#patch-apitestsnamevitals-alert--admin)
+only; `POST /api/tests` and `npm run seed` never change it.
+
 ### `GET /api/tests/:name` — Viewer
 
 One test by name. `404` when it does not exist.
@@ -619,6 +647,14 @@ original, `error_full`, is never in JSON), a run row carries:
   at write time; `null` when unscored.
 - **`apdex_score`** — the test's rolling Apdex score after this run, in `[0, 1]`,
   never recomputed; `null` when unscored.
+- **`page_loads_captured`** (schema 19) — how many page loads Web Vitals
+  capture stored for the run. `null` means capture did not run (switched off,
+  a spec not using the monitor's fixture, or a run from before schema 19); `0`
+  means it ran and found none.
+- **`vitals_over`** (schema 19) — `1` when some top-level step's median vital
+  was above its *poor* threshold, `0` when none was, decided once at write time
+  against the thresholds then in force. `null` for a manual run, when capture
+  did not run, or when no load fell inside a step.
 
 Milliseconds here, seconds on the write routes — see the note under
 [`GET /api/tests`](#get-apitests--viewer).
@@ -631,11 +667,23 @@ The steps of one run, plus any HTTP errors captured during it.
 {
   "steps": [ ... ],
   "httpErrors": [ ... ],
-  "screenshotUrl": "/api/runs/1842/screenshot"
+  "screenshotUrl": "/api/runs/1842/screenshot",
+  "pageVitals": [ ... ]
 }
 ```
 
-`screenshotUrl` is `null` when the run has no screenshot. Steps can nest —
+`screenshotUrl` is `null` when the run has no screenshot.
+
+`pageVitals` (schema 19, additive) lists each page load the run recorded, in
+order: `load_index`, `step_id` and `step_title` (both `null` for a load that
+started outside any step), `url`, `navigation_type`, and the five values
+`ttfb_ms`, `fcp_ms`, `lcp_ms`, `inp_ms` (milliseconds) and `cls` (unitless),
+each `null` when the browser did not report it. `inp_ms` is usually `null`: it
+is reported only for a click that took over 40 ms. `url` is the origin and path
+only — query string, fragment and `;`-parameters removed, the test's
+credentials redacted, at most 512 characters; a non-web URL keeps only its
+scheme. An empty array means no load was stored; whether capture ran is the
+run row's `page_loads_captured`. Steps can nest —
 each carries a `parent_step_id` that is `null` at the top level.
 
 Each step's `error` is the bounded summary described under
@@ -714,6 +762,15 @@ recorded.
 pointing at nothing is unconstructible, not merely detectable. Upload the spec
 first via `POST /api/specs` if it is not already on disk.
 
+**This route skips the draft checklist**, and stays for scripts and deployment
+repos. The web UI adds tests through [drafts](#drafts) instead, which read the
+name from the file and require a passing test run. A `file_path` that a draft
+or a test made from a draft already uses is refused with `409`: a second test
+on that file would not have passed its checklist. So is a file used by a test
+whose code was [edited in the browser](#editing-a-live-tests-code), or one with
+an edit waiting: the monitor owns that file, and a second test on it would
+lock the first out of its editor.
+
 **`env_scope` is the list of environment variable names this test is allowed to
 read**, and it is the only way a spec receives credentials. It cannot be
 inferred from the spec — specs resolve `process.env[name]` dynamically — so it
@@ -784,16 +841,34 @@ disabled or has no schedule.
 Delete a test and its run history. **Terminal — no retirement window, no undo.**
 
 Three things are true afterwards: SL1 stops seeing the test, its runs and steps
-are destroyed, and its cron history in Activity remains. Consider
-`GET /api/tests/:name/export.csv` first.
+are destroyed, and its cron history in Activity remains. A waiting code change
+and the test's kept code versions go with it. Consider
+`GET /api/tests/:name/export.csv` and `GET /api/tests/:name/spec` first.
+
+**The spec file** (`specFile` in the response):
+
+| `outcome` | When |
+|---|---|
+| `removed` | An uploaded file (`uploads/...`) that no other test or draft uses. It is deleted, with its folder once empty, and audited on its path as `DELETE /api/specs` does. |
+| `kept-shared` | An uploaded file another test or a draft still uses. It stays; `usedBy` names them. |
+| `kept-host` | A `tests/` file. It belongs to the operator on the host and is never removed. |
+| `not-found` | An uploaded file that was already gone. |
+| `failed` | An uploaded file that could not be removed. The test is still deleted; the file then shows on Tests under the files no definition names, where it can be deleted. |
 
 ```json
-{ "ok": true, "name": "Checkout Transaction", "runsDeleted": 1842, "screenshotsRemoved": 37, "tracesRemoved": 2 }
+{ "ok": true, "name": "Checkout Transaction", "runsDeleted": 1842, "screenshotsRemoved": 37, "tracesRemoved": 2,
+  "specFile": { "path": "uploads/shop/checkout.spec.ts", "outcome": "removed" } }
 ```
 
 The purge runs in one transaction. On failure it returns
 `500 {"error": "Delete failed; nothing was removed."}` — the rollback means
 exactly that, nothing was half-deleted.
+
+### `GET /api/tests/:name/spec` — **Admin**
+
+The test's spec file, as a `text/plain` attachment named after the test, never
+cached. `404` for an unknown test or a file that is not there. The delete panel
+offers it so the code can be kept before the test and its file go.
 
 ### `PATCH /api/tests/:name/enabled` — **Operator**
 
@@ -968,6 +1043,118 @@ or `apdex_target`, in seconds and score text.
 | 404 | Test not found. |
 | 415 | Not `application/json`. |
 
+### `PATCH /api/tests/:name/vitals-alert` — **Admin**
+
+Switch the test's Web Vitals alert on or off. Off is the default for every
+test. While it is on, the test's `(whole run)` row in
+[`/api/results/latest`](#transaction-fields-on-the-whole-run-row) carries
+`vitals_over_threshold` as a number; while it is off, as `null`.
+
+```json
+{ "enabled": true }
+```
+
+`enabled` must be a JSON boolean; `"true"` and `1` are refused. The switch is
+UI/API-owned: `POST /api/tests` and `npm run seed` never change it, so a
+re-seed cannot silently turn an alert off. Returns `{ "ok": true, "enabled":
+true }`. A real change is written to the audit history as `vitals_alert`.
+
+| Status | Meaning |
+|---|---|
+| 400 | `enabled` missing or not a boolean. Nothing written. |
+| 403 | Not an Admin. |
+| 404 | Test not found. |
+| 415 | Not `application/json`. |
+
+### `PUT /api/tests/:name/vitals-thresholds/:step` — **Admin**
+
+Set one step's *good* and *poor* lines for one vital. `:step` is the step's
+title, URL-encoded. Thresholds are stored against the step's normalised SL1
+name (`{test}__{step}`), so a step renamed in its spec returns to the
+defaults.
+
+```json
+{ "metric": "lcp", "good": 2, "poor": 3.5 }
+```
+
+`metric` is one of `ttfb`, `fcp`, `lcp`, `cls`, `inp`. `good` and `poor` are
+seconds for the four time vitals and unitless for `cls`, non-negative, with
+`good` no greater than `poor`. A value above `poor` is rated poor and counts
+towards `vitals_over_threshold`. A change applies to runs written after it;
+stored verdicts are never rescored. A real change is written to the audit
+history as `vitals_threshold:<step_name>:<metric>`.
+
+```json
+{ "ok": true, "step_name": "checkout_transaction__log_in", "metric": "lcp", "good": 2, "poor": 3.5 }
+```
+
+A `400` carries `fields`, one message per bad field (`metric`, `good`,
+`poor`), every reason at once, so the editor can mark each input.
+
+The defaults are Google's:
+
+| Metric | good | poor |
+|---|---|---|
+| `ttfb` | 0.8 s | 1.8 s |
+| `fcp` | 1.8 s | 3 s |
+| `lcp` | 2.5 s | 4 s |
+| `cls` | 0.1 | 0.25 |
+| `inp` | 0.2 s | 0.5 s |
+
+| Status | Meaning |
+|---|---|
+| 400 | Unknown metric, a value that is not a non-negative number, or `good` above `poor`. Nothing written. |
+| 403 | Not an Admin. |
+| 404 | Test not found. |
+| 415 | Not `application/json`. |
+
+### `DELETE /api/tests/:name/vitals-thresholds/:step` — **Admin**
+
+Reset the step to the defaults for every vital. Like the other write routes it
+needs `Content-Type: application/json` and a JSON object body (`{}` will do;
+`415` otherwise). Returns `{ "ok": true, "step_name": "…", "cleared": ["lcp"] }`,
+the metrics whose overrides were removed, each written to the audit history.
+`404` when the test does not exist; `403` below Admin.
+
+### Tests that went live from a draft
+
+A test made by [Go live](#post-apidraftsidgo-live--admin) keeps its checklist's
+guarantees. `PATCH …/env-scope`, `…/groups` and `…/file-path` are refused with
+`409` and change nothing if the result would not be the same test: the file
+must list exactly one test titled with the test's name, no declared variable
+may be left without a value, and a group may not be a near-duplicate of
+another test's group. Tests created any other way are unaffected, except that
+`PATCH …/file-path` refuses any test a file that a draft or a draft-made test
+owns, as `POST /api/tests` does, and refuses a test whose code was edited in
+the browser (see [Editing a live test's code](#editing-a-live-tests-code)).
+`PUT /api/specs` on any live test's file makes a waiting change rather than
+replacing it.
+`npm run seed` refuses to rewrite such a test, or to use a file a draft or such
+a test owns, and exits `1` after seeding everything else.
+
+### `PUT /api/tests/:name/values/:variable` — **Admin**
+
+Set one of a draft-made test's values. `{"kind": "setting", "value": "…"}` stores
+a setting (one line, at most 4096 characters); `{"kind": "default"}` leaves the
+variable undelivered, even when the monitor's environment sets it, so the spec
+uses its own default. `"secret"` is refused with
+`400`: the monitor cannot store a secret yet, so it comes from the environment.
+No test run is needed, but the change is checked first and refused with `409`
+if it would leave a variable without a value or change the title Playwright
+reports. The history records the variable and `set`, `cleared` or
+`uses the spec's default`, never the value.
+
+### `DELETE /api/tests/:name/values/:variable` — **Admin**
+
+Remove a stored value, with the same check. Body `{}`.
+
+| Status | Meaning (both routes) |
+|---|---|
+| 200 | Written. |
+| 400 | Not a variable this test may read, a secret, or a malformed value. |
+| 404 | No such test. |
+| 409 | The test was not made from a draft (it reads the monitor's environment), or the change would break it. |
+
 ### `GET /api/tests/:name/audit` — **Admin**
 
 The definitional change history of one test: who changed what, when. The
@@ -1034,14 +1221,20 @@ Unchanged fields write no row.
 
 Upload a Playwright spec file. JSON rather than multipart: a spec is UTF-8 text.
 
-`filename` is relative to the tests directory (`checkout.spec.ts` is stored as
-`tests/checkout.spec.ts`) and must end in `.spec.ts`.
+`filename` names exactly one folder and the file, and must end in `.spec.ts`:
+`checkout/cart.spec.ts` is stored in `specs/` beside the database (in the
+container, `/data/specs/checkout/cart.spec.ts`) and its stored path, the
+`file_path` you register, is `uploads/checkout/cart.spec.ts`. Uploads never go
+into the operator's `tests/` folder, which the container may not be able to
+write; the data volume it always can, so no host step is needed. A spec in
+either place runs the same, and imports the fixtures the same way with
+`'@synth/fixtures/http-errors.js'`.
 
 ```json
 {
-  "filename": "checkout.spec.ts",
-  "content": "import { test } from '@playwright/test';\n...",
-  "acknowledged": ["no-test-step"]
+  "filename": "checkout/cart.spec.ts",
+  "content": "import { test, expect } from '@synth/fixtures/http-errors.js';\n...",
+  "acknowledged": ["no-steps"]
 }
 ```
 
@@ -1056,10 +1249,16 @@ change the outcome; it records in the audit trail that they were seen and
 accepted. Being wrong about a legitimate edge case is worse than a warning
 someone clicks past.
 
+The finding ids are `no-assertions`, `no-steps`, `fixed-sleep`,
+`fragile-selector`, `hardcoded-secret` and `no-monitor-fixture`. The last is
+raised when the spec imports `test` from `@playwright/test` rather than
+`@synth/fixtures/http-errors.js`: it runs, but records no Web Vitals and no
+HTTP errors.
+
 ```json
 {
   "ok": true,
-  "filePath": "tests/uploaded/checkout.spec.ts",
+  "filePath": "uploads/checkout/cart.spec.ts",
   "testNames": ["Checkout Transaction"],
   "findings": [],
   "playwright": { ... }
@@ -1070,15 +1269,326 @@ someone clicks past.
 *after* acceptance and is not validation — `--list` executes module-level code,
 so it cannot gate anything.
 
+Every upload, replacement and deletion is recorded in the change history
+(`uploaded` / `replaced` / `deleted`, keyed on the stored path).
+
 | Status | Meaning |
 |---|---|
 | 201 | Accepted and written. |
-| 400 | Missing filename/content, an absolute path, a name that is not a path under `tests/` ending in `.spec.ts`, or one resolving outside the tests directory. |
+| 400 | Missing filename/content, an absolute path, a name without exactly one folder or not ending in `.spec.ts`, or one resolving outside the uploads folder. |
 | 403 | Not an Admin. |
-| 409 | That spec already exists — upload cannot replace a spec already on the container. |
+| 409 | That spec already exists. Use `PUT` to replace it. |
 | 413 | Body over the size limit (the message names it in KB). |
 | 422 | Not a usable Playwright spec. Body carries `errors` with the details; nothing was written. |
 | 500 | The file could not be written. |
+| 503 | Uploads are not set up on this monitor, or its uploads folder is not writable. Checked first, before the file is validated; the **Deployment** page's *Spec uploads* row says which. |
+
+### `PUT /api/specs` — **Admin**
+
+Replace an uploaded spec. The same body, validation and response as `POST`;
+the file must already exist. A file no test uses is replaced in place.
+
+**A file a live test uses is not replaced.** The new content becomes that
+test's [waiting change](#editing-a-live-tests-code), held to the same checks
+as a browser save, and its test run starts; the test keeps running its current
+code until the change goes live. The body may carry `baseHash`, the SHA-256 hex
+of the code being replaced. It is optional when no change is waiting, so
+existing scripts keep working, and required when one is: send the waiting
+change's hash to replace that change. `202`:
+
+```json
+{
+  "ok": true, "filePath": "uploads/checkout/cart.spec.ts", "replaced": false,
+  "testNames": ["Cart"], "findings": [],
+  "pendingChange": {
+    "test": "Cart", "changeId": 3, "codeHash": "…",
+    "trial": { "outcome": "started", "logId": 41 },
+    "importWarnings": [], "message": "…"
+  }
+}
+```
+
+When the test run could not start, `trial` is `{"outcome": "test-running"}`
+(or `already-running`, `vault-unreachable`, `invalid-file-path`,
+`unknown-change`, `not-started`): the change is saved, and `message` says to
+run it again from the test's Source tab. Refusals change nothing and read
+`{"error": "Not replaced: the test \"Cart\" uses this file. <reason>", "code": "…"}`.
+
+| Status | Meaning |
+|---|---|
+| 200 | Accepted and replaced (no test uses the file). |
+| 202 | A live test uses the file: its waiting change was saved. |
+| 400, 403, 413, 422, 500, 503 | As for `POST`; `400` also for a `baseHash` that is not a string. |
+| 404 | No uploaded spec at that path. Use `POST` to upload a new one. |
+| 409 | A draft owns the file (replace it from the draft's page). For a live test's file, any refusal of a [save](#post-apitestsnamespec-change--admin): a change is waiting and no `baseHash` was sent, or the hash is stale; its test run is in progress; the content is the live code; the file is used by more than one test; or the content fails the name or variable check. |
+
+### `DELETE /api/specs?path=uploads/<folder>/<name>.spec.ts` — **Admin**
+
+Delete an uploaded spec. Only `uploads/` paths: a spec in `tests/` belongs to
+the operator's folder and is removed there.
+
+| Status | Meaning |
+|---|---|
+| 200 | Deleted. |
+| 400 | A `tests/` path, or not a valid uploaded spec path. |
+| 403 | Not an Admin. |
+| 404 | No uploaded spec at that path. |
+| 409 | A registered test uses it (delete the test, or point it at another file with `PATCH /api/tests/:name/file-path`, first), or a draft owns it (delete the draft, which removes its file). |
+| 503 | As for `POST`. |
+
+---
+
+## Drafts
+
+A draft is a test that does not exist yet: a spec file plus the checklist that
+takes it to [Go live](#post-apidraftsidgo-live--admin). Every route is
+**Admin**, because a test run executes the spec, and every write requires a
+JSON object body. Nothing about a draft reaches `/api/results/latest`, the
+Failures page or the test inventory.
+
+**Every write carries `expectedRevision`**, the draft's `revision` as last read.
+A stale one is `409` with *This draft changed since you loaded it*, and nothing
+is written. A write whose checklist prerequisites are not done is `409` with
+`incomplete`, the ids of the items still missing:
+
+```json
+{ "error": "Complete Spec file, Name, Values first.", "incomplete": ["file", "name", "values"] }
+```
+
+Item ids: `file`, `name`, `values`, `test-run`, `fault-run` (optional),
+`group`, `schedule`. Their status is computed on every read, never stored, so
+changing the file or a value reopens the test run.
+
+### `GET /api/drafts` — **Admin**
+
+`{ "drafts": [...], "registrable": [...] }`: each draft with its `id`,
+`revision`, `file_path`, `chosen_name`, who started and last changed it, and
+its `incomplete` items; and the spec files on disk that a draft could start
+from.
+
+### `GET /api/drafts/:id` — **Admin**
+
+The draft's state: `draft` (its fields), `checklist` (each item's `id`,
+`status` and `detail`), and `variables` (each declared variable's state:
+`set`, `default`, `host` (provided by the monitor's environment) or
+`missing`). A secret's value is never returned. `404` for no such draft.
+
+### `POST /api/drafts/upload` — **Admin**
+
+Upload a spec and start a draft from it, in one step. The body is
+`{"filename": "<folder>/<name>.spec.ts", "content": "…"}`, stored as for
+[`POST /api/specs`](#post-apispecs--admin), with the same `400`, `409`, `413`,
+`422` and `503` refusals. It is also `422` when Playwright lists other than
+exactly one test in the file; the file is removed again. `201` returns the
+draft's state plus `findings` and `playwright`.
+
+### `POST /api/drafts` — **Admin**
+
+Start a draft from a spec already on the monitor: `{"file_path": "tests/…"}`.
+`409` if a draft or a test already uses the file; `422` as for the upload.
+
+### `PUT /api/drafts/:id/file` — **Admin**
+
+Replace an uploaded draft's file: `{"content": "…", "expectedRevision": n}`.
+`409` for a `tests/` file (fix it on the host) or while a test run is in
+progress. A file that no longer lists exactly one test is refused and the old
+content put back. If the reported title changed, the chosen name is cleared.
+
+### `POST /api/drafts/:id/title` — **Admin**
+
+Ask Playwright for the file's title, listing it with the draft's variables and
+settings (never its secrets). Returns `{"title": "…", "clashesWith": null}`;
+`clashesWith` names an existing test with that name. `422` when the file cannot
+be listed or lists other than one test.
+
+### `PUT /api/drafts/:id/name` — **Admin**
+
+`{"name": "…", "expectedRevision": n}`. The name must be exactly the title the
+file reports, case included (`400` names it); `409` if a test already has it.
+
+### `PUT /api/drafts/:id/variables` — **Admin**
+
+`{"names": ["…"], "expectedRevision": n}`: the variables the test may read, as
+for `env_scope`. `AUTH_*` and `VAULT_*` are refused.
+
+### `PUT /api/drafts/:id/values/:name`, `DELETE /api/drafts/:id/values/:name` — **Admin**
+
+`PUT` with `{"kind": "setting", "value": "…"}` or `{"kind": "default"}` (never
+delivered, even when the monitor's environment sets it), plus
+`expectedRevision`; `"secret"` is refused with `400` until the monitor has a
+secret store. The variable must be in the list. `DELETE` takes
+`{"expectedRevision": n}`.
+
+### `PATCH /api/drafts/:id` — **Admin**
+
+Any of `groups` (an array; a near-duplicate of an existing group is `409` with
+the existing spelling), `cron_schedule` (one of the offered intervals),
+`ignore_https_errors` (boolean), and `fault_name` with `fault_value` (a
+variable with a stored setting, and a value different from it), plus
+`expectedRevision`.
+
+### `POST /api/drafts/:id/trials` — **Admin**
+
+Start a test run: `{"kind": "normal" | "fault", "expectedRevision": n}`.
+`202 {"logId": n}`. A test run is a real run with the draft's values that
+nothing counts: it is excluded from the test's history, Failures, Activity and
+SL1, and removed when the draft goes live or is deleted. `409` while one is in
+progress; a `fault` run needs a fault switch and a passing normal run on the
+current file and values. `503` when this monitor cannot start runs.
+
+### `GET /api/drafts/:id/trials/:logId` — **Admin**
+
+The test run: `status` (`running`, `passed`, `failed`, `interrupted`), the
+title it reported, its error, steps, output and `screenshotUrl`.
+
+### `GET /api/drafts/:id/trials/:logId/screenshot` — **Admin**
+
+The failure screenshot, as PNG. Unlike a live run's screenshot it is never
+served without a session.
+
+### `POST /api/drafts/:id/trials/:logId/override` — **Admin**
+
+Accept a failed normal test run: `{"reason": "…", "expectedRevision": n}`, one
+line of at most 200 characters. Only the latest failed normal run on the
+current file and values, whose title matches the name; a fault switch run can
+never be overridden. The reason is recorded, and the test shows *Never passed*
+after it goes live until a run passes.
+
+### `POST /api/drafts/:id/go-live` — **Admin**
+
+`{"expectedRevision": n}`. Re-checks every required item inside one
+transaction, then creates the test, enabled on its schedule (the scheduler
+picks it up within a minute), moves its values to it,
+removes the draft's test runs and any earlier runs recorded under the name,
+records the history and deletes the draft. `201`:
+
+```json
+{ "ok": true, "name": "Expenses Portal", "orphanRunsRemoved": 0, "message": null, "sl1": { ... } }
+```
+
+`409` with `incomplete` when an item is not done.
+
+### `DELETE /api/drafts/:id` — **Admin**
+
+`{"expectedRevision": n}`. Deletes the draft, its values and its test runs, and
+an uploaded file unless something else now uses it. A `tests/` file is never
+touched. `409` while a test run is in progress.
+
+---
+
+## Editing a live test's code
+
+An Admin can change a live test's spec from the browser. A save creates the
+test's **waiting change**, at most one per test, and starts a test run of it
+with the live test's own variables, values and vault coordinates; the live
+test keeps running its current code on schedule. The change goes live when its
+test run passes, or when an Admin accepts a failed run with a reason. Every
+route is **Admin**, because a spec is arbitrary code running as the monitor;
+every write requires a JSON object body; and every route answers `503` when
+spec uploads are not set up or not writable, before the body is read, since a
+change waits for its test run under the uploads root. A test run is never
+counted by SL1, run history, Failures, Activity or tester health.
+
+The first edit of a `tests/` file **takes it over**: the monitor keeps its own
+copy under `uploads/` from then on, and the host file is left as it is.
+
+Each save, restore, discard, accepted failure, go-live and takeover is recorded
+in the test's change history (`GET /api/tests/:name/audit`) under the test's
+name, with the actor.
+
+### `GET /api/tests/:name/spec-change` — **Admin**
+
+What the editor opens:
+
+```json
+{
+  "name": "Checkout", "filePath": "tests/shop/checkout.spec.ts",
+  "code": "…", "baseHash": "…", "liveHash": "…",
+  "change": { "id": 3, "state": "failed", "detail": "…", "accepted": false, "acceptedReason": null,
+              "author": "admin", "updatedAt": "…", "takeoverPath": "uploads/shop/checkout.spec.ts", "trialLogId": 41 },
+  "takeover": { "from": "tests/shop/checkout.spec.ts", "target": "uploads/shop/checkout.spec.ts", "notice": "…" },
+  "imports": [{ "line": 3, "column": 1, "specifier": "./helper.js", "message": "…" }],
+  "refusals": []
+}
+```
+
+`code` is the waiting change's code when there is one, otherwise the whole
+live file (not the Source tab's shortened view), and `baseHash` is its hash,
+which a save sends back. `change.state` is `running`, `passed`, `failed`,
+`interrupted` or `stale`; `change` is null when nothing waits, `takeover` null
+for an uploaded test. `imports` lists relative imports that will stay as
+written (the relative fixture import is rewritten to `@synth/fixtures/…` on
+save). `refusals` says why editing is not possible now: a file more than one
+test uses, a file over the 256 KB limit or a missing file with no earlier
+version (`code` is then null), or a test run in progress. `404` for no such
+test.
+
+### `POST /api/tests/:name/spec-change` — **Admin**
+
+Save: `{"code": "…", "baseHash": "…"}`. `201`:
+
+```json
+{ "changeId": 3, "code": "…", "warnings": [], "takeoverPath": null,
+  "trial": { "outcome": "started", "logId": 41 } }
+```
+
+`code` is what was stored, after the fixture import rewrite. When the test run
+could not start, `trial` is `{"outcome": "test-running" | "vault-unreachable" | …, "message": "…"}`
+and the change is saved: run it again later.
+
+| Status | Meaning |
+|---|---|
+| 400 | `code` or `baseHash` missing or not a string. |
+| 409 | `baseHash` is not the hash of the code there now (another save, a go-live or a restore landed: reload); the change's test run is in progress; the code is the live code (discard instead); the file no longer declares exactly one test titled as the test's name; it reads a variable the test does not declare, or one with no value; the file is used by more than one test; the live file is missing. `code` in the body names the reason. |
+| 413 | Over 256 KB. |
+| 503 | Uploads unavailable, or this monitor cannot start test runs. Nothing is saved. |
+
+### `POST /api/tests/:name/spec-change/restore` — **Admin**
+
+`{"version": n, "baseHash": "…"}`. Saves version `n`'s code as the waiting
+change and starts its test run, exactly as a save does, with the same
+responses; the history row says `spec-restored`. `404` for no such version.
+
+### `POST /api/tests/:name/spec-change/run` — **Admin**
+
+Run the waiting change's test again without editing it, for a run that was
+interrupted or failed for reasons outside the code. `{}`. `202 {"logId": n}`.
+`409` while its test run is in progress, while a scheduled run of the test
+holds its slot, or when the live code changed since the change was saved
+(open the editor again); `404` when nothing waits; `503` when this monitor
+cannot start test runs.
+
+### `POST /api/tests/:name/spec-change/accept` — **Admin**
+
+Accept the waiting change's failed test run and make it live:
+`{"logId": n, "reason": "…"}`, one line of at most 200 characters (`400`
+otherwise). Only the change's current run, once it has failed under the test's
+own name (`409` otherwise). `200 {"outcome": "live", "version": n}`; the
+version records the reason. `409` with the reason when the go-live re-checks
+refuse it.
+
+### `DELETE /api/tests/:name/spec-change` — **Admin**
+
+Discard the waiting change: `{}`. `200 {"ok": true}`. Allowed while its test
+run is in progress; the run's result is then ignored. `404` when nothing
+waits.
+
+### `GET /api/tests/:name/spec-change/:changeId/trial` — **Admin**
+
+The change's current test run: `state`, `detail`, `reportedTitle`, `error`,
+`durationMs`, `steps` and `screenshotUrl`. `404` for a change that is not this
+test's, or one with no test run yet.
+
+### `GET /api/tests/:name/spec-change/:changeId/screenshot` — **Admin**
+
+That run's failure screenshot, as PNG. Never served without a session, and
+`404` for a change that is not this test's.
+
+### `GET /api/tests/:name/spec-versions/:version` — **Admin**
+
+A version's code: `{"version", "code", "codeHash", "savedBy", "wentLiveAt",
+"overrideReason"}`. `savedBy` is null for version 1 of a host file. Admin only,
+so a password pasted into a fix and later removed is not readable below Admin.
 
 ---
 
@@ -1352,7 +1862,8 @@ route surface is complete.
 | Path | Page |
 |---|---|
 | `GET /ui` | Overview — what needs attention |
-| `GET /ui/tests` | The full test inventory |
+| `GET /ui/tests` | The full test inventory; for Admins, drafts and **Add a test from a spec file** |
+| `GET /ui/drafts/:id` | A draft's checklist (Admin) |
 | `GET /ui/failures` | Failures across all tests |
 | `GET /ui/activity` | The cron audit trail |
 | `GET /ui/admin/users` | User management: create, reset, disable, enable, delete, roles (Admin) |
@@ -1399,8 +1910,23 @@ group renders all groups with a notice rather than an empty table.
 | PATCH | `/api/tests/:name/groups` | **Admin** |
 | PATCH | `/api/tests/:name/file-path` | **Admin** |
 | PATCH | `/api/tests/:name/performance-target` | **Admin** |
+| PATCH | `/api/tests/:name/vitals-alert` | **Admin** |
+| PUT, DELETE | `/api/tests/:name/vitals-thresholds/:step` | **Admin** |
 | PUT | `/api/settings/performance` | **Admin** |
 | POST | `/api/specs` | **Admin** |
+| PUT | `/api/specs` | **Admin** |
+| DELETE | `/api/specs` | **Admin** |
+| PUT, DELETE | `/api/tests/:name/values/:variable` | **Admin** |
+| GET | `/api/drafts`, `/api/drafts/:id` | **Admin** |
+| POST | `/api/drafts`, `/api/drafts/upload` | **Admin** |
+| PUT | `/api/drafts/:id/file`, `/api/drafts/:id/name`, `/api/drafts/:id/variables`, `/api/drafts/:id/values/:name` | **Admin** |
+| POST | `/api/drafts/:id/title`, `/api/drafts/:id/trials`, `/api/drafts/:id/trials/:logId/override`, `/api/drafts/:id/go-live` | **Admin** |
+| GET | `/api/drafts/:id/trials/:logId`, `…/screenshot` | **Admin** |
+| PATCH | `/api/drafts/:id` | **Admin** |
+| DELETE | `/api/drafts/:id`, `/api/drafts/:id/values/:name` | **Admin** |
+| GET | `/api/tests/:name/spec-change`, `…/spec-change/:changeId/trial`, `…/spec-change/:changeId/screenshot`, `/api/tests/:name/spec-versions/:version` | **Admin** |
+| POST | `/api/tests/:name/spec-change`, `…/spec-change/restore`, `…/spec-change/run`, `…/spec-change/accept` | **Admin** |
+| DELETE | `/api/tests/:name/spec-change` | **Admin** |
 | GET | `/api/users` | **Admin** |
 | GET | `/api/users/audit` | **Admin** |
 | POST | `/api/users` | **Admin** |

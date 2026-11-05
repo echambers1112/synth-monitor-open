@@ -27,7 +27,7 @@ to read one, and the patterns below cover most monitoring journeys.
 ## Anatomy of a monitoring test
 
 ```ts
-import { test, expect } from '../../src/fixtures/http-errors.js';
+import { test, expect } from '@synth/fixtures/http-errors.js';
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -61,7 +61,7 @@ test('Expenses Portal', async ({ page }) => {
 
 | Element | Why it matters |
 |---|---|
-| `import … from '../../src/fixtures/http-errors.js'` | Use this instead of `@playwright/test`. It is the same API, plus it records every HTTP 4xx/5xx the page receives, which appear with the run as supporting evidence. The relative path assumes the spec sits **one folder below `tests/`** (`tests/expenses/portal.spec.ts`), so keep that depth |
+| `import … from '@synth/fixtures/http-errors.js'` | Use this instead of `@playwright/test`. It is the same API, plus it records every HTTP 4xx/5xx the page receives, which appear with the run as supporting evidence. The alias works wherever the file lives, on the host's `tests/` or uploaded. The older relative form, `'../../src/fixtures/http-errors.js'`, still works, but only for a spec **one folder below `tests/`** (`tests/expenses/portal.spec.ts`), never for an upload |
 | `test('Expenses Portal', …)` | The **test name**: what the UI, the SL1 index and the event text call it |
 | `test.step('Log in', …)` | Each step is **measured and reported separately**, and becomes its own SL1 metric (`expenses_portal__log_in`). Name steps for what a person would say broke |
 | `requireEnv()` inside the test | Credentials come from the environment, never from the file. Reading them *inside* the test makes a missing variable fail the run with a clear message |
@@ -118,9 +118,10 @@ flowchart LR
 ```mermaid
 flowchart LR
   W[Write or generate<br/>the spec] --> R[Run it once<br/>locally or in debug mode]
-  R --> P[Put it on the monitor<br/>tests/ volume or UI upload]
-  P --> G[Register it<br/>name · groups · schedule · env_scope]
-  G --> S[SL1: virtual device<br/>for a new group]
+  R --> P[Upload it as a draft<br/>or Start a draft for a tests/ file]
+  P --> G[Checklist<br/>name · values · test run · group · schedule]
+  G --> L[Go live]
+  L --> S[SL1: virtual device<br/>for a new group]
 ```
 
 1. **Write it.** Write it by hand, or record a draft with `npx playwright codegen <url>`
@@ -132,14 +133,37 @@ flowchart LR
    ```
    To *watch* the browser, start the `debug` service and open noVNC
    ([Chapter 6](06-operating.md#watching-a-test-run-debug-mode)).
-3. **Put the file on the monitor.** Either:
-   - copy it into the host's `tests/` directory (mounted at `/app/tests`), for example
-     `tests/expenses/portal.spec.ts`; or
-   - use **Tests › Upload a spec file** in the web UI, as an Admin. The upload is checked before it is written: structural
-     problems block it, and quality findings (such as "no `test.step()`") are shown for you
-     to acknowledge.
-4. **Register it**, naming its groups, schedule and credentials. Use **Tests › Register a
-   test** in the web UI, with the variable names under *Credentials it may read*, or the API:
+3. **Add it in the web UI**, as an Admin. On **Tests**, open **Add a test from a spec
+   file**, name a folder (such as `expenses`) and choose the file. It is checked before it
+   is written: structural problems block it, with the line, and quality findings are
+   shown as advice. One of them is a spec with no `test.step()`: it still runs, but SL1
+   receives only its whole-run result, with no per-step timings. The file is stored on
+   the monitor's data volume as `uploads/expenses/portal.spec.ts`, so no host step is
+   needed, and it opens as a **draft**.
+
+   With a shell on the host you can copy the file into its `tests/` directory instead
+   (mounted at `/app/tests`), for example `tests/expenses/portal.spec.ts`, then click
+   **Start a draft** beside it on **Tests**. Both kinds run the same way.
+4. **Work down the draft's checklist**, then click **Go live**. Nothing runs on a schedule
+   before that.
+   - **Name:** the title Playwright reports for the file, never typed, because runs are
+     filed under it and SL1 asks for it by it. A file must declare exactly one test.
+   - **Values:** the variables the test may read (pre-filled with the ones the code names)
+     and a value for each. A setting can be typed here; a password or key cannot yet, and
+     must come from the monitor's environment, where it shows as *Provided by the
+     monitor's environment*. Names beginning `AUTH_` or `VAULT_` are refused: those are
+     the monitor's own secrets.
+   - **Test run:** a real run that nothing counts, neither the test's history nor SL1.
+     It must pass on the current file and values; change either and it must run again.
+     An expected failure can be accepted with a one-line reason, and the test then shows
+     **Never passed** until a run passes.
+   - **Fault switch run** (optional): a setting that makes the test fail on purpose, such
+     as a wrong address. If you name one, a run with its fail value must fail, which
+     proves the test can fail.
+   - **Group** and **Schedule**.
+
+   **Or with the API**, for scripts, which skips the checklist. The name must then equal
+   the title in the file, character for character:
    ```bash
    curl -k -X POST https://<monitor>/api/tests -H 'content-type: application/json' -d '{
      "name": "Expenses Portal",
@@ -149,15 +173,15 @@ flowchart LR
      "env_scope": ["EXPENSES_URL", "EXPENSES_USER", "EXPENSES_PASSWORD"]
    }'
    ```
-   Either way, a declared name that is not set on the monitor is reported straight away
-   (usually a typo). Names beginning `AUTH_` or `VAULT_` are refused: those are the
-   monitor's own secrets.
+   A declared name that is not set on the monitor is reported straight away (usually a
+   typo). A file that a draft or a test made in the web UI already uses is refused, and
+   so is a test whose code was edited in the browser, or its file.
 5. **In SL1**, create a virtual device named after the new group and align *Synth Monitor:
    Steps* ([Chapter 4, Step 3](04-connecting-skylar-one.md#step-3-one-virtual-device-per-test-group)).
    A test added to an *existing* group needs nothing in SL1: its steps appear on that
    group's device at the next poll.
 
-### Correcting a registered test
+### Correcting a test
 
 An Admin can change an existing test's credentials, groups or spec file without deleting
 it, which would lose its run history:
@@ -170,7 +194,65 @@ curl -k -X PATCH https://<monitor>/api/tests/Expenses%20Portal/env-scope \
 `…/groups` takes `{"groups": [...]}` and `…/file-path` takes `{"file_path": "tests/…"}`. The
 checks are the ones registration applies, every change is recorded in the test's history,
 and it takes effect from the next run. The test's **name** cannot be changed: SL1 indexes
-steps by it, so a new name is a new test.
+steps by it, so a new name is a new test. To change the code itself, edit it from the
+**Source** tab ([below](#editing-a-live-tests-code)); once a test has been edited there,
+`…/file-path` is refused for it.
+
+A test that went live from a draft keeps its checklist's guarantees. A change is refused,
+and the test left as it was, if the file would no longer declare exactly one test under
+the test's name, if a variable would be left without a value, or if a group is a
+near-duplicate of another test's group. Its values are edited on the **Schedule** tab of
+its page, under *Settings*; the history records which variable changed, never the value.
+
+### Editing a live test's code
+
+An Admin can fix a live test's code from the browser, with no access to the host. On the
+test's **Source** tab, click **Edit**: the whole file opens in a plain text box. Change it
+and click **Save and test**.
+
+- **Nothing goes live untested.** A save creates the test's *waiting change* and starts a
+  test run of it with the test's own variables, values and credentials. The test keeps
+  running its current code on schedule meanwhile, and SL1 never sees the test run. The
+  change goes live when its run passes, and the next scheduled run uses the new code.
+- **The same checks as adding a test.** A save is refused if the file no longer declares
+  exactly one test titled with the test's name (the name is its SL1 index, so an edit
+  cannot change it), or, for a test that declares its variables, if the code reads one it
+  does not declare or one with no value. The refusal names the variable and where to fix
+  it. An import of a neighbouring file is a warning, not a refusal, because that file does
+  not move with the test. The relative fixture import is rewritten to
+  `@synth/fixtures/…`, and the editor shows the code as it will run.
+- **When the test run fails**, the Source tab shows its error and screenshot. Edit again
+  (a new test run starts), **Run the test again** without editing (for a run that was
+  interrupted, or failed for reasons outside the code), **Discard the change**, or
+  **Accept and go live** with a one-line reason, for a target that is down or an edit that
+  is the fix for a test already failing. The reason is kept with the version.
+- **One change per test.** Every tier sees on the test page that a change is waiting,
+  running its test run, or failed. Its code, error and screenshot are shown to Admins only.
+  A save is refused if the code changed since you opened it (another save, a go-live or a
+  restore): reload and edit again.
+- **A test run holds the test's slot**, as any run does, so a scheduled run that falls
+  while it is in progress is skipped: at most one per save.
+- **Versions.** Every version that went live is kept, with who saved it, when it went live
+  and any reason given for accepting a failed run. The code the test ran before its first
+  edit is version 1. Every tier sees the list; the code of a version other than the live
+  one is shown to Admins only, so a password pasted into a fix and later removed is not
+  readable below Admin. **Restore into the editor** loads a version's code for a save,
+  which goes through a test run like any edit.
+- **Every save, go-live, accepted failure, discard, restore and takeover** is recorded in
+  the test's code-change history, with who did it.
+
+**A test whose file is in `tests/` is taken over on its first edit.** The editor says so
+before you save. When that change goes live, the test runs from the monitor's own copy
+under `uploads/` and keeps its run history; the host file is left as it is, and the test
+page says it is no longer used. From the first save on, the monitor owns the test's file
+for good: `npm run seed` keeps the monitor's file, applies the rest of the test's
+definition and reports the kept file as a warning (it still exits `0`), and refuses to
+put another test on that file; `POST /api/tests` and
+`PATCH …/file-path` refuse to change which file the test uses. A deployment that wants the
+file back on the host deletes the test and adds it again.
+
+A file used by more than one test cannot be edited. Editing a draft's code is not offered:
+a draft keeps **Replace with a fixed file**.
 
 ### Choosing groups
 
