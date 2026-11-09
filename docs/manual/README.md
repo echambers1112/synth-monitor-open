@@ -5,7 +5,7 @@ logs in, clicks through, and checks what it sees. It does this on a schedule and
 step. Skylar One (SL1) receives every step as a metric, raises an event when a step keeps
 failing, and shows the results on a dashboard and a service map.
 
-This manual covers monitor **v0.20.0** and the **Synthetic Monitor PowerPack v0.6**.
+This manual covers monitor **v0.24.1** and the **Synthetic Monitor PowerPack v0.9**.
 
 ## Who should read what
 

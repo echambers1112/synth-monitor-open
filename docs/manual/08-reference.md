@@ -90,11 +90,39 @@ or two matches, returns no steps.
 
 Full detail: [`api.md`](../api.md#sl1-integration).
 
-## PowerPack contents (v0.7)
+## The SLO payload
 
-v0.7 is in preparation: it is built in the SL1 lab and attached to a release once proven by
-delete-and-reinstall. v0.6, the current file, contains everything below except the
-*Transactions* application, its threshold, its six alerts and its six event policies.
+`GET /api/slos/latest`, with no sign-in. With no query string it lists every SLO (the SLO
+discovery application reads it); `?slo=<name>` returns that one SLO, matched exactly (the
+SLO application polls it as the device's name). An unknown name returns an empty list.
+It writes nothing.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `slo_name` | string | The SLO's name, fixed at creation. The SL1 index and device name |
+| `availability` | number or null | Share of the period's scheduled attempts on the key transactions that passed, 0 to 1. Null before any attempt |
+| `speed` | number or null | Share of passed runs within their own T, 0 to 1. Null with no speed objective, with Apdex scoring off, or before any scored run |
+| `budget_left` | number or null | `1 − bad runs ÷ allowed`, the worse of the two measures. Below 0 when overspent. Null until the period has data |
+| `burn_rate_short` | number or null | Burn rate over the current and previous hour, as a multiple of the sustainable rate. Null when runs were expected in the window but none were counted; 0 when none were expected |
+| `burn_rate_long` | number or null | The same over the current and previous six hours |
+| `bad_runs_long` | number | Bad runs in the long window |
+| `coverage` | number or null | Share of expected runs so far in the period that ran, capped at 1. Null when nothing was expected yet |
+| `key_transactions` | number | How many key transactions the SLO has |
+| `period` | string | `rolling` (30 days) or `month` (calendar month, in the monitor's timezone) |
+
+Top level: `container_id`, `polled_at`, `slos`. The owner, the description, the
+objectives, the key transactions' names and any T are never sent.
+
+**What the monitor stores** (schema 22): `slos` (each definition), `slo_key_transactions`
+(which tests each SLO covers; a deleted test leaves every SLO), `slo_audit` (every
+definition change, kept after its SLO is deleted) and `run_availability_counts` (per test
+and hour: scheduled attempts, passed and failed; 400 days, deleted with the test). No SLO
+figure is stored: each is computed from the counts when it is read.
+
+## PowerPack contents (v0.9)
+
+v0.9 is the current file. It contains everything in the three tables below: what v0.6 and
+v0.7 added, then discovery (v0.8), then SLO devices (v0.9).
 
 | Type | Name | Notes |
 |---|---|---|
@@ -106,9 +134,25 @@ delete-and-reinstall. v0.6, the current file, contains everything below except t
 | Alerts | 14 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again · transaction failed (2 in a row) / recovered · Apdex below target (K in a row, not while failing) / back on target · page vitals poor (K in a row, not while failing; tests with the vitals alert on) / recovered |
 | Event policies | Synth: step failed (Major) · Synth: step recovered (Healthy) · Synth: step slow (Minor) · Synth: step back under threshold (Healthy) · Synth tester: test stale (Major) · Synth tester: test back on schedule (Healthy) · Synth tester: vault unreachable (Major) · Synth tester: vault reachable again (Healthy) · Synth: transaction failed (Major) · Synth: transaction recovered (Healthy) · Synth: Apdex below target (Minor) · Synth: Apdex back on target (Healthy) · Synth: page vitals poor (Minor) · Synth: page vitals recovered (Healthy) | Each Healthy policy auto-clears its Major or Minor. Majors and Minors expire 30 minutes after their index stops reporting. Each carries a write-up |
 | Dashboard | Synthetic Monitoring | Five widgets: two service tiles, active events, checks, step duration |
-| Service template | Synthetic Monitor: Skylar One | Business → IT → Edge, Journey, Synthetic Tester Device Services, selecting devices by name |
+| Service template | Synthetic Monitor: Skylar One | Business → IT → Edge, Journey, Synthetic Monitor health Device Services. Edge and Journey select their device by name; Synthetic Monitor health selects the *Synthetic Monitor \| Monitor* class or a device named *Synthetic Tester* |
 | Execution environment | Low-code Tools v104 | Carried in the PowerPack. Accounts for most of its 19 MB |
 | Licence | Administrative (embedded) | Installed content is editable and exportable. No credential is carried: create one (Chapter 4, Step 2) |
+
+v0.8 adds discovery: *Synth Monitor: Discovery*, the *Synthetic Monitor \| Monitor* and
+*Synthetic Monitor \| Test* device classes and the *Synthetic Monitor* Guided Discovery
+card ([Chapter 4, Step 1](04-connecting-skylar-one.md#step-1-import-the-powerpack)).
+
+v0.9 adds SLO devices, and changes nothing above:
+
+| Type | Name | Notes |
+|---|---|---|
+| Dynamic Application | Synth Monitor: SLO Discovery | Snippet Configuration, 15 min, on the root device. Objects: SLO Name (Device Name), SLO ID (Unique Identifier, `slo:<name>`). Definition: [`sl1-slo-discovery-app.yml`](../sl1-slo-discovery-app.yml) |
+| Dynamic Application | Synth Monitor: SLO | Snippet Performance, 5 min, on each SLO device. Objects: Availability, Speed, Budget Left, Burn Rate (Short), Burn Rate (Long), Bad Runs (Long), Coverage, Key Transactions (group 1), Period (group 2). Definition: [`sl1-slo-app.yml`](../sl1-slo-app.yml) |
+| Device class | Synthetic Monitor \| SLO | One per SLO, aligned *Synth Monitor: SLO*. *Synthetic Monitor \| Monitor* also aligns *SLO Discovery* |
+| Threshold | Burn rate multiple (K) | On *Synth Monitor: SLO*. Integer, default **6**, overridable per device |
+| Threshold | Minimum bad runs (M) | On *Synth Monitor: SLO*. Integer, default **3**, overridable per device |
+| Alerts | 4 | Burning fast (both burn rates ≥ K and bad runs in the long window ≥ M) / burn rate back to normal · budget exhausted (budget left ≤ 0) / budget restored |
+| Event policies | Synth SLO: burning fast (Major) · Synth SLO: burn rate back to normal (Healthy) · Synth SLO: budget exhausted (Critical) · Synth SLO: budget restored (Healthy) | Each Healthy policy auto-clears its pair. The Major and Critical expire after 30 minutes |
 
 ## API quick reference
 
@@ -132,6 +176,10 @@ delete-and-reinstall. v0.6, the current file, contains everything below except t
 | GET / PATCH | `/api/users`, `/api/users/:guid/role` | **Admin** |
 | POST | `/api/users`, `/api/users/:guid/reset-password`, `…/disable`, `…/enable` | **Admin** |
 | DELETE | `/api/users/:guid` | **Admin** |
+| GET | `/api/slos/latest`, `/api/slos/latest?slo=` | none |
+| GET | `/api/slos/report.csv?month=YYYY-MM` | Viewer |
+| POST | `/api/slos` | **Admin** |
+| PUT / DELETE | `/api/slos/:id` | **Admin** |
 
 "Viewer" means any signed-in user; every monitor requires sign-in. Full reference:
 [`api.md`](../api.md).

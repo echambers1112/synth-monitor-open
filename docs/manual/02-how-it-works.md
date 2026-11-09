@@ -164,7 +164,7 @@ Two different things can go wrong, and they belong to different people:
 | **Means** | The application did not behave | The monitor could not test the application |
 | **Example** | Login page returns an error | The scheduler stalled; the vault refused the monitor's credentials |
 | **Owner** | The application team | Whoever runs the monitor |
-| **Seen in SL1 on** | The group's device (Steps DA) | The *Synthetic Tester* device (Monitor Health DA) |
+| **Seen in SL1 on** | The test's device, or the group's (Steps DA) | The monitor's root device, or the *Synthetic Tester* (Monitor Health DA) |
 | **Events** | "Synthetic step failed: …" | "Synthetic tester: … is stale" / "… could not retrieve its credentials" |
 
 Tester health comes from `GET /api/monitor/status`, which reports every test the container
@@ -189,15 +189,17 @@ flowchart TB
   BS["Business Service<br/><b>Skylar One</b>"] --> IT["IT Service<br/><b>Skylar One UI</b>"]
   IT --> D1["Device Service<br/><b>Skylar One Edge</b>"]
   IT --> D2["Device Service<br/><b>Skylar One Journey</b>"]
-  IT --> D3["Device Service<br/><b>Synthetic Tester</b>"]
-  D1 --> V1["virtual device<br/>Skylar One Edge"]
-  D2 --> V2["virtual device<br/>Skylar One Journey"]
-  D3 --> V3["virtual device<br/>Synthetic Tester"]
-  V1 -. "Steps DA" .-> G1(("group<br/>skylar-one-edge"))
-  V2 -. "Steps DA" .-> G2(("group<br/>skylar-one-journey"))
+  IT --> D3["Device Service<br/><b>Synthetic Monitor health</b>"]
+  D1 --> V1["test device<br/>Skylar One Edge"]
+  D2 --> V2["test device<br/>Skylar One Journey"]
+  D3 --> V3["monitor root device"]
+  V1 -. "Steps DA" .-> G1(("test<br/>Skylar One Edge"))
+  V2 -. "Steps DA" .-> G2(("test<br/>Skylar One Journey"))
   V3 -. "Monitor Health DA" .-> H(("every test"))
 ```
 
-A Major event on a group's device turns its Device Service, and everything above it,
+This is the discovered shape (Chapter 4). Connected by group, the same services hold the
+group devices and the *Synthetic Tester* instead. A Major event on a test's (or group's)
+device turns its Device Service, and everything above it,
 unhealthy. The tester sits beside the checks it runs, so a broken tester is visible in the
 same tree without being mistaken for a broken application.

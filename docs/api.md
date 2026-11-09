@@ -12,8 +12,8 @@ one.
 
 **Content types.** Request bodies are `application/json` unless noted. Responses
 are JSON unless noted (four exceptions: the screenshot endpoint returns
-`image/png`, the trace download returns `application/zip`, the CSV export
-returns `text/csv`, and `/ui/*` returns HTML).
+`image/png`, the trace download returns `application/zip`, the CSV exports
+return `text/csv`, and `/ui/*` returns HTML).
 
 **Errors.** Every JSON route returns errors in one shape:
 
@@ -26,8 +26,8 @@ Some routes add fields alongside `error` (`POST /api/tests/:name/run` adds
 
 **Rate limit.** 100 requests per minute per client across the UI and API, and
 a separate 600 per minute per client for each of the machine routes —
-`/api/results/latest`, `/api/monitor/status`, `/api/runs/:runId/screenshot` and
-`/api/health` — so browser traffic can never exhaust SL1's polling
+`/api/results/latest`, `/api/monitor/status`, `/api/slos/latest`,
+`/api/runs/:runId/screenshot` and `/api/health` — so browser traffic can never exhaust SL1's polling
 (`src/auth/client-source.ts`). Exceeding either returns 429. Behind the bundled
 nginx the client is the address nginx saw (its `X-Real-IP`); that header is
 believed only from the proxy (`TRUSTED_PROXY_ADDRS`). The sign-in forms carry
@@ -125,6 +125,7 @@ credentials, or exists to create the session:
 | `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. |
 | `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
 | `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
+| `GET /api/slos/latest` | SLO figures for SL1's SLO discovery and SLO Dynamic Applications (schema 22). A third recorded judgment beside the Apdex and by-name ones, not inherited by analogy: it returns every SLO by its Admin-chosen name, which may name a customer service, with its figures. Accepted because SL1 polls with no credentials and the name is the device's own. It never carries the owner, the description, the objectives, a key transaction's name or any T, and it writes nothing. See [SLOs](#slos). |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
 | `/login`, `/logout` | Exempt by definition. |
 | `/login/local` | Break-glass sign-in for built-in Admins. Mounted only under LDAP or OIDC; 404 under built-in accounts, where `/login` is that form. |
@@ -207,7 +208,7 @@ authentication.**
 
 | Parameter | In | Required | Notes |
 |---|---|---|---|
-| `group` | query | yes | Group name, matched leniently (below). Designed for SL1's `${silo_comp_name}`, the device's own name. |
+| `group` | query | yes | Group name, or failing that a test name, matched leniently (below). Designed for SL1's `${silo_comp_name}`, the device's own name. |
 
 **Lenient matching.** One Dynamic App can poll `?group=${silo_comp_name}` for
 every synthetic device, because a readable device name finds its group:
@@ -216,17 +217,37 @@ every synthetic device, because a readable device name finds its group:
 - **Otherwise both sides are normalised** (lower-case; each run of characters
   other than a-z and 0-9 becomes one hyphen) and the **single** group that
   matches is used.
-- **The response's `group` is the canonical group that was used.**
+- **The response's `group` is the canonical group (or test) that was used.**
 - **A name that matches nothing, or that matches two different groups**
   (e.g. `a-b` and `a_b`), finds no steps rather than guessing.
 
-An unknown group is not an error — it returns an empty `steps` array and
-`seconds_since_last_run: null`.
+**Test-name fallback.** A discovered test device is named after its test, and
+asks with the same `?group=${silo_comp_name}`. When no group matches, the
+value is tried as a test name, by the same rules. The full order is:
+
+1. a group, exactly;
+2. a group, normalised;
+3. a test, exactly;
+4. a test, normalised (two tests that normalise alike match neither).
+
+A group therefore always wins: a test named after a group that holds other
+tests is answered with that group's rows (the Deployment page warns about such
+names). A test match returns that one test's rows, in the same shape. **A
+disabled test returns no rows**, and so does **a group whose only test is
+disabled**, so its device goes quiet rather than re-raising a failure; a group
+with any enabled test is unchanged.
+
+An unknown group or test is not an error — it returns an empty `steps` array
+and `seconds_since_last_run: null`.
 
 **A request for a group that exists is recorded**, at most once a minute per
 group, so a test's page can say whether SL1 has asked for it yet ("Last
-requested by SL1", or "Waiting for SL1" with the device name to create). It is
-this route's only write, and it never fails the response. Because the route
+requested by SL1", or "Waiting for SL1" with the device name to create). **A
+request that resolves to a test is recorded the same way**, in its own table
+(`sl1_test_requests`) and keyed on the test name it resolved to, so every
+spelling of one test writes one row; that test then shows "Requested by SL1"
+whatever its groups. Nothing is recorded for a name that matches neither. This
+is the route's only write, and it never fails the response. Because the route
 needs no sign-in, anyone who can reach the monitor can make a group look
 requested: the record means *requested*, never *collected*. Drafts and test
 runs never appear in this response.
@@ -1592,6 +1613,121 @@ so a password pasted into a fix and later removed is not readable below Admin.
 
 ---
 
+## SLOs
+
+An SLO is a named, owned objective over one or more tests (its key transactions): an
+availability objective, an optional speed objective, and a period of rolling 30 days or
+calendar month. Its figures are computed when read, from the per-test hourly counts, and
+never stored. Reading SLOs is any tier's (the pages under `/ui/slos`); every write is
+**Admin**. The manual explains the measures: [Chapter 6 › SLOs and error
+budgets](manual/06-operating.md#slos-and-error-budgets).
+
+### `GET /api/slos/latest` — no session
+
+The SL1 feed. With no query string, every SLO; with `?slo=<name>`, that SLO only, matched
+exactly. An unknown name, or a repeated `?slo=`, returns an empty `slos` list with 200.
+Shaped for jmespath with `index: true`, indexed by `slo_name`.
+
+```json
+{
+  "container_id": "synth-monitor-01",
+  "polled_at": "2026-11-08T15:05:57.246Z",
+  "slos": [
+    {
+      "slo_name": "Online store",
+      "availability": 0.9981,
+      "speed": null,
+      "budget_left": 0.62,
+      "burn_rate_short": 0,
+      "burn_rate_long": 0.4,
+      "bad_runs_long": 1,
+      "coverage": 1,
+      "key_transactions": 2,
+      "period": "rolling"
+    }
+  ]
+}
+```
+
+Fractions are 0 to 1, except `budget_left`, which goes below 0 when overspent. The burn
+rates are multiples of the rate that would spend the budget exactly over the period, over
+the current and previous hour (short) and the current and previous six (long), the worse of
+the two measures; `bad_runs_long` counts the long window's bad runs. A null figure is
+unmeasured: `speed` with no speed objective or with scoring off, a burn rate when runs were
+expected in its window but none were counted (a window with none expected reads 0),
+`coverage` when nothing was expected yet. Field table: [Chapter 8 › The SLO
+payload](manual/08-reference.md#the-slo-payload). Consumed by
+`docs/sl1-slo-discovery-app.yml` and `docs/sl1-slo-app.yml`.
+
+Unlike `GET /api/results/latest`, this route records nothing: SL1's requests for an SLO
+are not written anywhere.
+
+### `POST /api/slos` — **Admin**
+
+Create an SLO. `Content-Type: application/json` and a JSON-object body are required (`415`
+/ `400`), checked after the tier, as for the account routes.
+
+```json
+{
+  "name": "Online store",
+  "owner": "Commerce team",
+  "description": "Browse and check out",
+  "availability_objective": 99.5,
+  "speed_objective": 95,
+  "period": "month",
+  "key_transactions": ["Checkout Transaction", "Product Search"]
+}
+```
+
+Objectives are **percentages**, strictly between 0 and 100 with at most three decimals,
+and must be JSON numbers (`"99.5"` is refused, not coerced). `speed_objective` and
+`description` may be omitted or null. `period` is `rolling` (the default when omitted) or
+`month`. `key_transactions` lists at least one existing test by name.
+
+The name is fixed for the SLO's life and must work as an SL1 device name: unique among
+SLOs, at most 128 characters, and none of `& # % +`. A speed objective needs the
+deployment's default T ([`PUT /api/settings/performance`](#put-apisettingsperformance--admin)).
+
+`201 { "ok": true, "slo": { … } }`, with the stored SLO: objectives as fractions
+(`0.995`) and its key transactions. One `created` row is written to the SLO's audit
+history in the same transaction.
+
+### `PUT /api/slos/:id` — **Admin**
+
+Replace an SLO's whole definition; the body is the same as `POST`. `name` may be left out
+or repeated unchanged, never changed (`400`: delete and re-create instead). Last write
+wins. Each changed field writes one `updated` row to the audit history; a PUT that
+changes nothing writes nothing. A speed objective equal to the stored one is accepted
+while scoring is off, so an unrelated edit never drops it.
+
+### `DELETE /api/slos/:id` — **Admin**
+
+Delete an SLO, with a JSON-object body (`{}`). Its tests are untouched, and its audit
+history is kept, with a `deleted` row holding the last definition.
+
+| Status | Meaning (all three write routes) |
+|---|---|
+| 400 | A body that fails validation. `error` holds every reason, `reasons` lists them, and `fields` maps each field name to its reasons (the editor uses it to place each message beside its field) |
+| 404 | No SLO with that id |
+| 409 | A name taken by a concurrent create, or a key transaction deleted while saving |
+| 415 | Not `application/json` |
+
+Deleting a test removes it from every SLO it belonged to and writes a
+`key-transaction-removed` row to each of those SLOs' history, against the deleting Admin.
+
+### `GET /api/slos/report.csv?month=YYYY-MM` — Viewer
+
+A calendar month's SLO report as CSV, one row per SLO (narrowed by `?group=` like the
+pages). Without `month`, the last complete month. Columns: `slo`, `owner`,
+`period_type`, `month`, `availability_objective_pct`, `availability_pct`,
+`speed_objective_pct`, `speed_pct`, `speed_note`, `budget_left_pct`, `coverage_pct`,
+`coverage_flagged`, `state`, `key_transactions`, `definition_changes`. A rolling SLO's
+row carries that month's own figures. `definition_changes` names the dates of the edits
+that recomputed the month. `Cache-Control: no-store`: an edit recomputes every month it
+touches. `400 { error }` for a malformed month.
+
+---
+
 ## Users
 
 Every route here is **Admin** except `GET /api/users/me`, and every deployment
@@ -1867,6 +2003,10 @@ route surface is complete.
 | `GET /ui/failures` | Failures across all tests |
 | `GET /ui/activity` | The cron audit trail |
 | `GET /ui/admin/users` | User management: create, reset, disable, enable, delete, roles (Admin) |
+| `GET /ui/slos` | SLOs: every SLO, at-risk first, and the monthly report control |
+| `GET /ui/slos/:id` | An SLO's detail: key transactions, budget across the period, burn rates, coverage, definition history |
+| `GET /ui/slos/new`, `GET /ui/slos/:id/edit` | The SLO editor (Admin) |
+| `GET /ui/slos/report?month=YYYY-MM` | The printable monthly SLO report |
 | `GET /ui/posture` | Deployment: what this monitor is configured to do, the identity source and its break-glass Admins (any signed-in user; break-glass activity Admin only) |
 | `GET /ui/tests/:name` | Test detail |
 | `GET /ui/tests/:name/:tab` | Test detail tab — `runs`, `steps`, `failures`, `schedule` |
@@ -1938,6 +2078,11 @@ group renders all groups with a notice rather than an empty table.
 | GET | `/api/users/me` | Viewer |
 | GET | `/api/runs/latest` | Viewer |
 | GET | `/api/logs` | Viewer |
+| GET | `/api/slos/latest` | none |
+| GET | `/api/slos/report.csv` | Viewer |
+| POST | `/api/slos` | **Admin** |
+| PUT | `/api/slos/:id` | **Admin** |
+| DELETE | `/api/slos/:id` | **Admin** |
 
 "Viewer" means any signed-in user. Every deployment requires sign-in: only the
 paths listed under [Paths reachable without a session](#paths-reachable-without-a-session)

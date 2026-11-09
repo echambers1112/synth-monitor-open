@@ -239,11 +239,10 @@ low_code:
 #
 # ─── Status ─────────────────────────────────────────────────────
 #
-# This application is UNPROVEN on a live SL1 until the lab run. The build of
-# PowerPack v0.7 is a manual export from the SL1 lab with the Administrative
-# licence, proven by delete-and-reinstall, as v0.6 was: build this app there
-# beside the two shipped ones, slow a target until its score falls below the
-# target and check that the Minor raises and clears, force a failure and check
-# that the Major raises and clears, confirm the v0.6 Steps app on the same
-# device keeps collecting, then export, delete, reinstall from the export,
-# and attach the file to the release.
+# Proven on SL1 12.5.5 in the v0.7 lab run and shipped in PowerPack v0.9 (v0.7
+# and v0.8 were never released on their own). On a slowed target the Apdex and
+# page-vitals Minors raised and cleared from scheduled polls; the transaction
+# failed / recovered pair evaluated on live data but was not forced (it uses
+# the same rule the v0.6 Steps app proved). The v0.6 Steps app on the same
+# device kept collecting, and the app collected again after delete-and-
+# reinstall from the export.

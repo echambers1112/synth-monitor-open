@@ -1,0 +1,166 @@
+# SL1 Dynamic Application: "Synth Monitor: SLO Discovery" (Snippet Configuration)
+#
+# The readable source of truth for the SLO discovery Dynamic Application
+# shipped in the Synthetic Monitor PowerPack (v0.9). You do not need to build
+# this by hand: import the PowerPack (docs/manual/04-connecting-skylar-one.md).
+# This file exists so the definition can be reviewed and diffed, and rebuilt if
+# needed. tests/unit/sl1-slo-apps.test.ts holds it to the payload.
+#
+# ─── Why a second discovery application ─────────────────────────
+#
+# "Synth Monitor: Discovery" (sl1-discovery-app.yml) treats every component it
+# discovers as a test: its component class is "Synthetic Monitor | Test" and it
+# reads `tests[]` from /api/monitor/status. Teaching it about SLOs would change
+# what PowerPack v0.8 already ships, so SLOs get their own app and their own
+# component class instead. Both apps run on the same root device, and the test
+# devices they leave alone collect exactly as before.
+#
+# One component device per SLO, directly under the monitor's root device,
+# beside the per-test devices.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: SLO Discovery
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   Align to:               the monitor's root device, with the same
+#                           Basic/Snippet credential as the other apps. The
+#                           credential supplies host and port; the objects
+#                           below request only the path.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Monitor
+#   Component Device Class: Synthetic Monitor | SLO
+#
+# The root class is the one sl1-discovery-app.yml names. PowerPack v0.9 adds
+# this app to that class's Dynamic App Alignment, beside Discovery and Monitor
+# Health, so a root device created by the Guided Discovery card picks it up.
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is an SLO, so no Class Identifier objects are needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every discovered SLO device is aligned this one app:
+#
+#   Component Tab App:      Synth Monitor: SLO
+#
+# It requests `/api/slos/latest?slo=${silo_comp_name}`. On an SLO device that
+# name is the SLO's own name, matched exactly. The Steps and Transactions apps
+# are NOT aligned here: they ask `?group=`, which knows nothing of SLOs.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/slos/latest with no query string, which lists every SLO the monitor
+# holds. It is auth-exempt and carries names and figures only: never an owner,
+# a description or a key transaction's name. It writes nothing.
+#
+# Discovery maps names only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          SLO Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N) is the SLO's name, exactly.
+
+low_code:
+  version: 2
+  steps:
+    # No query string: discovery must see every SLO the monitor holds.
+    - http:
+        uri: "/api/slos/latest"
+        verify: false
+
+    - json
+
+    # One row per SLO, indexed by SLO name.
+    - jmespath:
+        value: "slos[].{_index: slo_name, _value: slo_name}"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          SLO ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity under its root (%U) is `slo:` followed by the SLO's
+# name. The test discovery app uses the bare test name, and SL1 keeps a Unique
+# Identifier unique per root device, so the prefix is what lets an SLO and a
+# test share a name without one device swallowing the other: "Checkout" the
+# test is %U `Checkout`, "Checkout" the SLO is %U `slo:Checkout`. The one
+# remaining clash is a test literally named `slo:` plus an SLO's name; do not
+# name a test that way.
+#
+# NO GUID (%G) is mapped, deliberately, as in the test discovery app. A GUID
+# must be unique across ALL of SL1, so two monitors that each have an SLO of
+# the same name would re-parent each other's devices on every cycle.
+#
+# An SLO cannot be renamed (delete and re-create it), so its device keeps its
+# name and identifier for the SLO's life.
+#
+# The _index MUST match Object 1's (slo_name) so SL1 pairs them per SLO.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/slos/latest"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "slos[].{_index: slo_name, _value: join('', ['slo:', slo_name])}"
+#         index: true
+#
+# `join('', [...])` is standard JMESPath string concatenation; `'slo:'` is a
+# raw string literal. The low-code jmespath step evaluates it (proven on SL1
+# 12.5.5 in the v0.9 lab run).
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# One row per SLO (see sl1-slo-app.yml for every field):
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-11-08T15:05:57.246Z",
+#     "slos": [
+#       {
+#         "slo_name": "Online store",
+#         "availability": 0.9981,
+#         "speed": null,
+#         "budget_left": 0.62,
+#         "burn_rate_short": 0,
+#         "burn_rate_long": 0.4,
+#         "bad_runs_long": 1,
+#         "coverage": 1,
+#         "key_transactions": 2,
+#         "period": "rolling"
+#       }
+#     ]
+#   }
+#
+# For that poll the objects return:
+#
+#   Online store  ->  Online store        (Device Name)
+#   Online store  ->  slo:Online store    (Unique Identifier)
+#
+# so SL1 creates (or confirms) one "Synthetic Monitor | SLO" device named
+# "Online store" under the root.
+#
+# ─── Deleted SLOs ───────────────────────────────────────────────
+#
+# A deleted SLO drops out of the list, and SL1 handles its device as it does a
+# vanished component of any discovery app (component vanishing, per the root
+# device's settings). Its SLO app then collects an empty list and is quiet.

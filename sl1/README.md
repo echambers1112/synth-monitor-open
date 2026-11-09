@@ -7,8 +7,8 @@ monitor host.
 
 | | |
 |---|---|
-| File | `Synthetic_Monitor_Version-0_6.em7pp` |
-| Version | **0.6** (build revision 11) |
+| File | `Synthetic_Monitor_Version-0_9.em7pp` |
+| Version | **0.9** (build revision 17) |
 | Where | Attached to the release this bundle came from |
 | Checksum | In that release's `SHA256SUMS.txt`, with the other release files |
 | SL1 | 12.5 or later (built and proven on 12.5.5) |
@@ -26,22 +26,24 @@ Export* page is not the file's SHA-256 and will not match; use `SHA256SUMS.txt`.
 
 ## What it contains
 
-Two Dynamic Applications (*Synth Monitor: Steps*, *Synth Monitor: Monitor Health*), the
-*Slow step (s)* threshold, eight alerts, eight event policies with write-ups, the
+Six Dynamic Applications:
+
+- *Synth Monitor: Steps* and *Synth Monitor: Monitor Health*, as in 0.6, with the *Slow
+  step (s)* threshold;
+- *Synth Monitor: Transactions*: the run's own pass or fail, the test's Apdex score against
+  its target, and the page-vitals streak, with the *Runs below target (K)* threshold;
+- *Synth Monitor: Discovery*: one device per test under a root device per monitor;
+- *Synth Monitor: SLO Discovery* and *Synth Monitor: SLO*: one device per SLO, with its
+  availability, speed, error budget and burn rates, and the *Burn rate multiple (K)* and
+  *Minimum bad runs (M)* thresholds.
+
+Also three device classes (*Synthetic Monitor | Monitor*, *| Test*, *| SLO*), the
+*Synthetic Monitor* Guided Discovery card, 18 event policies with write-ups, the
 *Synthetic Monitoring* dashboard and the *Synthetic Monitor: Skylar One* service template.
 The full list is in the [manual's reference chapter](../docs/manual/08-reference.md); the
-readable definitions are [`docs/sl1-dynamic-app.yml`](../docs/sl1-dynamic-app.yml) and
-[`docs/sl1-monitor-health-app.yml`](../docs/sl1-monitor-health-app.yml).
+readable definitions are the `docs/sl1-*.yml` files.
 
-Version 0.7, in preparation, adds a third Dynamic Application, *Synth Monitor:
-Transactions*, which reads the whole-run row of the same payload: the run's own pass or
-fail, the test's Apdex score against its target and how many scored runs in a row have
-fallen below it, and, for a test whose vitals alert an Admin switched on, how many scheduled
-runs in a row had a page vital past its *poor* line. It carries the *Runs below target (K)*
-threshold, six alerts (*transaction failed* / *recovered*, *Apdex below target* / *back on
-target*, *page vitals poor* / *recovered*) and their event policies. Its readable definition is
-[`docs/sl1-transactions-app.yml`](../docs/sl1-transactions-app.yml). Nothing already
-installed from 0.6 changes, and 0.6 keeps collecting a monitor that sends the new fields.
+Nothing installed from 0.6 changes, and a monitor connected by group keeps collecting.
 
 It does **not** contain a credential, virtual devices, or their alignment; Chapter 4 of
 the manual sets those up.
@@ -50,8 +52,10 @@ the manual sets those up.
 
 | Version | Status |
 |---|---|
-| 0.7 | **In preparation.** Adds *Synth Monitor: Transactions* (transaction failed, Apdex below target and page vitals poor alerts, with the *Runs below target (K)* threshold). To be built in the SL1 lab, exported with the Administrative licence and proven by delete-and-reinstall before it is attached to a release |
-| 0.6 | Current. Adds the slow-step Minor alert. Proven by delete-and-reinstall from the exported file |
+| 0.9 | **Current.** Adds SLO devices: *Synth Monitor: SLO Discovery*, *Synth Monitor: SLO*, the *Synthetic Monitor \| SLO* class, and the *burning fast* (Major) and *budget exhausted* (Critical) events with their clears. Needs monitor v0.24.0 or later for SLOs. Proven by delete-and-reinstall from the exported file |
+| 0.8 | Not released on its own; included in 0.9. Adds discovery and the *Synthetic Monitor* card |
+| 0.7 | Not released on its own; included in 0.9. Adds *Synth Monitor: Transactions* (transaction failed, Apdex below target and page vitals poor alerts, with the *Runs below target (K)* threshold) |
+| 0.6 | Previous. Adds the slow-step Minor alert. Proven by delete-and-reinstall from the exported file |
 | 0.5 | **Withdrawn.** Built without an embedded licence, so SL1 installs it only on the system it was built on (*License key is missing*) |
 
 Installing it: [Chapter 4, Connecting Skylar One](../docs/manual/04-connecting-skylar-one.md).

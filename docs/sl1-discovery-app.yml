@@ -1,0 +1,176 @@
+# SL1 Dynamic Application: "Synth Monitor: Discovery" (Snippet Configuration)
+#
+# The readable source of truth for the discovery Dynamic Application shipped in
+# the Synthetic Monitor PowerPack. You do not need to build this by hand:
+# import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
+# exists so the definition can be reviewed and diffed, and rebuilt if needed.
+# tests/unit/sl1-discovery-app.test.ts holds it to the payload.
+#
+# ─── Proven on SL1 12.5.5 ───────────────────────────────────────
+#
+# Built and run on a test SL1 (12.5.5, Low-code Tools v104):
+#
+#   - A collection object is marked as a component identifier on the
+#     Collections page ("Component Identifier"); SL1 stores Device Name as
+#     map type 5 and Unique Identifier as map type 1.
+#   - The component class is assigned through the class's Dynamic App
+#     Alignment ("Synthetic Monitor | Test" names this app); no Class
+#     Identifier objects are needed.
+#   - ${silo_comp_name} is the device's own name on a component device as on a
+#     virtual one (the low-code framework sets it from device.name), so the
+#     Steps and Transactions apps resolve the test name unchanged.
+#   - The Guided Discovery card ("Synthetic Monitor" under Devices > Add
+#     Devices) is a workflow the PowerPack carries. It creates the root device
+#     of class "Synthetic Monitor | Monitor" and aligns this app and Monitor
+#     Health with the credential the administrator picks.
+
+# ─── Why this exists ────────────────────────────────────────────
+#
+# Without it, every test needs a virtual device created and two apps aligned by
+# hand, and a new test is invisible to SL1 until someone remembers to do that.
+# With it, an administrator creates ONE root device per monitor; this app reads
+# the monitor's test list and SL1 creates a component device for every test,
+# directly under the root, on every discovery cycle. A new test gets its device
+# on the next cycle with nobody touching SL1.
+#
+# One component device per test, directly under the root, and no group level:
+# a component device has exactly one parent and a test can sit in several
+# groups, so a group level would duplicate tests or drop groups.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Discovery
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   Align to:               the monitor's root device, with the same
+#                           Basic/Snippet credential as the other apps. The
+#                           credential supplies host and port; the objects
+#                           below request only the path.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Monitor
+#   Component Device Class: Synthetic Monitor | Test
+#
+# The root class aligns this app and "Synth Monitor: Monitor Health"
+# (sl1-monitor-health-app.yml), so staleness and vault state are reported once,
+# on the monitor, for every test. From PowerPack v0.9 the
+# root class's alignment also lists "Synth Monitor: SLO Discovery"
+# (sl1-slo-discovery-app.yml), which creates one "Synthetic Monitor | SLO"
+# component per SLO beside the test devices. This app is unchanged by it.
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is a test, so no Class Identifier objects are needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every discovered test device is aligned these two apps, unchanged:
+#
+#   Component Tab App:      Synth Monitor: Steps
+#   Component Tab App:      Synth Monitor: Transactions
+#
+# They request `?group=${silo_comp_name}`. On a test device that name is the
+# test's own name, and the monitor resolves a test name there when no group
+# matches it, so the same apps collect one test on a test device and a whole
+# group on a group device. Group devices keep collecting exactly as before.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status, unchanged: no new route, no new field, no query
+# string. It already lists every test the monitor owns by name, unauthenticated,
+# so nothing widens the auth-exempt surface. Drafts and test runs are never in
+# it, so they are never discovered. A disabled test IS in it and keeps its
+# device; Monitor Health on the root reports it as `ok` with detail `disabled`.
+#
+# Discovery maps names only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Test Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N) is the test's name.
+
+low_code:
+  version: 2
+  steps:
+    # No query string: discovery must see every test the monitor owns.
+    - http:
+        uri: "/api/monitor/status"
+        verify: false
+
+    - json
+
+    # One row per test, indexed by test name.
+    - jmespath:
+        value: "tests[].{_index: test_name, _value: test_name}"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Test ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity under its root (%U) is the test's name too, which
+# SL1 keeps unique per root device: a test is one device, and the same test
+# polled twice is the same device.
+#
+# NO GUID (%G) is mapped, deliberately. A GUID must be unique across ALL of SL1,
+# so two monitors that each have a test of the same name would re-parent each
+# other's devices on every cycle. The identifier is scoped to its root.
+#
+# The _index MUST match Object 1's (test_name) so SL1 pairs them per test.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "tests[].{_index: test_name, _value: test_name}"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# One row per test (see sl1-monitor-health-app.yml for every field):
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-09-02T15:05:57.246Z",
+#     "tests": [
+#       {
+#         "test_name": "Checkout Transaction",
+#         "monitor_state": "ok",
+#         "detail": "running_to_schedule",
+#         "last_run": "2026-09-02 15:00:03",
+#         "seconds_since_last_run": 354
+#       }
+#     ]
+#   }
+#
+# Both objects return, for that poll:
+#
+#   Checkout Transaction  ->  Checkout Transaction
+#
+# so SL1 creates (or confirms) one "Synthetic Monitor | Test" device named
+# "Checkout Transaction" under the root.
+#
+# ─── Test names ─────────────────────────────────────────────────
+#
+# A test's name becomes a device name and a request parameter. The Deployment
+# page warns about names SL1 cannot hold as a device name and names that clash
+# with a group. A test cannot be renamed, so the device keeps its name for the
+# test's life.

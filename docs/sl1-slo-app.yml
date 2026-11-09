@@ -1,0 +1,208 @@
+# SL1 Dynamic Application: "Synth Monitor: SLO" (Snippet Performance)
+#
+# The readable source of truth for the SLO Dynamic Application shipped in the
+# Synthetic Monitor PowerPack (v0.9). You do not need to build this by hand:
+# import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
+# exists so the definition can be reviewed and diffed, and rebuilt if needed.
+# tests/unit/sl1-slo-apps.test.ts holds it to the payload.
+#
+# ─── What it answers ────────────────────────────────────────────
+#
+# Is this service meeting its objectives this period, how much error budget is
+# left, and how fast is it being spent. The monitor computes every figure; SL1
+# thresholds them and raises the events. Nothing here changes the Steps,
+# Transactions, Monitor Health or Discovery apps, which keep collecting
+# exactly as in PowerPack v0.8.
+#
+# It carries both alerts itself because an SL1 alert formula can reference
+# only its own application's objects.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: SLO
+#   Type:                   Snippet Performance [14]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Align to:               every "Synthetic Monitor | SLO" device, through
+#                           the Component tab of sl1-slo-discovery-app.yml,
+#                           with the same Basic/Snippet credential as the
+#                           other apps. The credential supplies host and
+#                           port; the objects below request only the path.
+#
+# ─── Collection objects ─────────────────────────────────────────
+#
+#   Object                    Class                        Group  _value field
+#   Availability              Performance Gauge [4]        1      availability
+#   Speed                     Performance Gauge [4]        1      speed
+#   Budget Left               Performance Gauge [4]        1      budget_left
+#   Burn Rate (Short)         Performance Gauge [4]        1      burn_rate_short
+#   Burn Rate (Long)          Performance Gauge [4]        1      burn_rate_long
+#   Bad Runs (Long)           Performance Gauge [4]        1      bad_runs_long
+#   Coverage                  Performance Gauge [4]        1      coverage
+#   Key Transactions          Performance Gauge [4]        1      key_transactions
+#   Period                    Label (Always Polled) [104]  2      period
+#
+# The SLO's name is the index, not an object: on this device it is also the
+# device's own name. The device asks for its own SLO only, so every poll
+# returns one row (or none, for a deleted SLO).
+#
+# Availability, Speed, Budget Left and Coverage are FRACTIONS (0.995 is
+# 99.5%), as the API sends them. Budget Left goes below 0 when the budget is
+# overspent (-0.4 is -40%). The two burn rates are multiples of the allowed
+# spend rate (1 spends the budget exactly over the period). Bad Runs (Long)
+# and Key Transactions are counts. Period is `rolling` or `month`.
+#
+# Burn Rate (Short) is the current hour plus the previous one; Burn Rate
+# (Long) is the current hour plus the previous six. Each is the worse of the
+# availability and speed measures, and Bad Runs (Long) counts the long
+# window's bad runs.
+#
+# Availability:
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/slos/latest?slo=${silo_comp_name}"
+        verify: false
+    - json
+    - jmespath:
+        value: "slos[?availability != `null`].{_index: slo_name, _value: availability}"
+        index: true
+
+# The other eight use the same snippet, changing only the jmespath `value:`.
+#
+# Six fields are null when unmeasured (present, not omitted), and no SL1
+# object is ever handed a null, so each of those filters its own nulls. A
+# figure that is not measured simply has no sample that poll:
+#
+#   Speed (null with no speed objective, with Apdex scoring off, or before any scored run)
+#     value: "slos[?speed != `null`].{_index: slo_name, _value: speed}"
+#
+#   Budget Left (null until the period has data)
+#     value: "slos[?budget_left != `null`].{_index: slo_name, _value: budget_left}"
+#
+#   Burn Rate (Short) (null when runs were expected in the window but none counted)
+#     value: "slos[?burn_rate_short != `null`].{_index: slo_name, _value: burn_rate_short}"
+#
+#   Burn Rate (Long) (as Short)
+#     value: "slos[?burn_rate_long != `null`].{_index: slo_name, _value: burn_rate_long}"
+#
+#   Coverage (null when nothing was expected yet)
+#     value: "slos[?coverage != `null`].{_index: slo_name, _value: coverage}"
+#
+# The other three are never null:
+#
+#   Bad Runs (Long)
+#     value: "slos[].{_index: slo_name, _value: bad_runs_long}"
+#
+#   Key Transactions
+#     value: "slos[].{_index: slo_name, _value: key_transactions}"
+#
+#   Period
+#     value: "slos[].{_index: slo_name, _value: period}"
+#
+# The objectives, the owner, the description, the key transactions' names and
+# any Apdex T are NEVER sent; the route is auth-exempt and carries names and
+# figures only. Change an SLO on the monitor's SLOs page (Admin).
+#
+# Labels and legends (SL1 12.5): a Label shares a group with the object it
+# labels or with nothing, so Period sits alone in Group 2 and does not become
+# the gauges' chart legend.
+#
+# ─── Presentations ──────────────────────────────────────────────
+#
+#   Budget Left · Burn Rate (Short) · Burn Rate (Long) · Availability · Speed ·
+#   Coverage, each its own presentation. Bad Runs (Long) and Key Transactions
+#   are collected but not charted.
+#
+# ─── Thresholds ─────────────────────────────────────────────────
+#
+#   Burn rate multiple (K)   Integer, range 1–100, default 6, override Enabled
+#   Minimum bad runs (M)     Integer, range 1–100, default 3, override Enabled
+#
+# Both are SL1 thresholds, not monitor settings, so one application serves
+# every SLO and a deployment tunes them per device (System › Device ›
+# Thresholds). The monitor computes the burn rates and the count; SL1 decides
+# when they are worth an event.
+#
+# K = 6 on both windows: an hour of failures of a five-minute key transaction
+# burns about 28x on the long window, and one failed run stays under 3x. M = 3
+# keeps a single failure from firing where one bad run alone exceeds 6x (a
+# 99.9% objective, or a fifteen-minute schedule). Setting M to 1 restores
+# burn-rate-only behaviour.
+#
+# ─── Alerts ─────────────────────────────────────────────────────
+#
+#   Synth SLO: burning fast              Maintain State: Yes
+#     Formula:  o_<burn_rate_short> >= t_<burn rate multiple> and o_<burn_rate_long> >= t_<burn rate multiple> and o_<bad_runs_long> >= t_<minimum bad runs>
+#     Message:  Synthetic SLO is burning its error budget fast - see SLOs on the monitor (/ui/slos)
+#
+#   Synth SLO: burn rate back to normal  Maintain State: No
+#     Formula:  (o_<burn_rate_short> < t_<burn rate multiple> or o_<burn_rate_long> < t_<burn rate multiple> or o_<bad_runs_long> < t_<minimum bad runs>) and active(a_<burning fast>)
+#     Message:  Synthetic SLO burn rate is back to normal - see SLOs on the monitor (/ui/slos)
+#
+#   Synth SLO: budget exhausted          Maintain State: Yes
+#     Formula:  o_<budget_left> <= 0
+#     Message:  Synthetic SLO has spent its error budget - see SLOs on the monitor (/ui/slos)
+#
+#   Synth SLO: budget restored           Maintain State: No
+#     Formula:  o_<budget_left> > 0 and active(a_<budget exhausted>)
+#     Message:  Synthetic SLO has error budget left again - see SLOs on the monitor (/ui/slos)
+#
+# Every formula references only objects this application collects.
+#
+# "Back to normal" is the exact negation of "burning fast": the event clears
+# as soon as any of its three conditions stops holding.
+#
+# A null figure has no sample, so it can neither raise nor clear an event on
+# its own. That is deliberate for the burn rates: a window in which runs were
+# expected but none were counted reports no burn rate, so a monitor that has
+# stopped running cannot clear "burning fast" by going quiet. A window in which
+# no run was expected (every key transaction disabled, deleted or unscheduled)
+# reports 0, so a raised event clears once the broken test is switched off.
+#
+# Budget exhausted stays raised while Budget Left is at or below zero, however
+# far overspent (-40% holds it), and clears when the rolling window moves past
+# the failures or a calendar month resets the budget.
+#
+# ─── Messages and links ─────────────────────────────────────────
+#
+# The messages carry no %L. The test apps put a link into %L through an
+# `event_text` label the monitor composes with its public URL; the SLO payload
+# carries names and figures only, so there is no such field to label with,
+# and the SLO's name is not collected as an object. Each SLO is its own
+# device, named exactly the SLO, so the event's device names it. The SLO's
+# page is /ui/slos/<id>; SL1 knows only the name, so the messages point at
+# the SLOs list (/ui/slos), where the SLO is found by that name.
+#
+# The messages are literal and byte-stable across polls -- no figure, count or
+# time -- so a still-open condition matches its open event instead of opening a
+# new one, which is what lets the Healthy policies auto-clear.
+#
+# ─── Event policies ─────────────────────────────────────────────
+#
+#   Synth SLO: burning fast              Major     message %M   expiry 30 min
+#   Synth SLO: burn rate back to normal  Healthy   message %M   auto-clears "Synth SLO: burning fast"
+#   Synth SLO: budget exhausted          Critical  message %M   expiry 30 min
+#   Synth SLO: budget restored           Healthy   message %M   auto-clears "Synth SLO: budget exhausted"
+#
+# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
+# evaluate alerts.
+#
+# A broken key transaction also raises the Transactions app's "Synth:
+# transaction failed" on its test device. The two answer different questions
+# (this test is failing; this service is spending its budget) and clear
+# independently.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# Proven on SL1 12.5.5 in the v0.9 lab run, then exported with the
+# Administrative licence and proven by delete-and-reinstall, as v0.6 to v0.8
+# were. A monitor with two SLOs was discovered beside its test devices (one SLO
+# name with spaces); an overspent SLO raised "burning fast" (Major) and "budget
+# exhausted" (Critical) from scheduled polls, and both cleared with their
+# Healthy policies once the SLO had budget again. Every earlier app kept
+# collecting, and the reinstalled copy raised "budget exhausted" again.

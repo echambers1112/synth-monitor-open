@@ -2,7 +2,7 @@
 
 ## The web UI
 
-Open `https://<monitor>/ui`. Six destinations sit in the left-hand navigation:
+Open `https://<monitor>/ui`. Eight destinations sit in the left-hand navigation:
 
 | Destination | Answers |
 |---|---|
@@ -10,11 +10,13 @@ Open `https://<monitor>/ui`. Six destinations sit in the left-hand navigation:
 | **Tests** | The full inventory: every test with its schedule, a twelve-run trend strip and its last result. Admins add tests here, each starting as a draft |
 | **Failures** | What is broken across all tests: the error, the failure screenshot and, for Operators, trace downloads |
 | **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks |
+| **SLOs** | *Is each service keeping its promise this period?* Every SLO with its objectives, error budget left, burn rates and coverage, at-risk ones first, and the monthly report. Admins create and edit them here ([SLOs and error budgets](#slos-and-error-budgets)) |
 | **Users** | Who can do what: accounts, temporary passwords, disable and enable, roles. Admin only |
+| **Performance targets** | The deployment's default T, Apdex target and window, and every test's effective values. Admin only |
 | **Deployment** | What this monitor is configured to do, and whether each part works: the identity source and its break-glass Admins, the vault, credential scoping, the public URL, the build |
 
-Opening a test gives six tabs: **Runs**, **Steps**, **Failures**, **Source**,
-**Performance** and **Schedule**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
+Opening a test gives seven tabs: **Runs**, **Steps**, **Failures**, **Source**,
+**Performance**, **Schedule** and **Skylar One**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
 
 **The group selector** in the top bar filters every view to one group. It lives in the URL
 (`?group=expenses`), so a filtered view can be shared. A group that no longer exists shows
@@ -46,6 +48,10 @@ counts failed runs and marks when they happened. The search box narrows the tile
 type. The page updates itself every minute while it is open; if your session expires it
 stops and says *updates paused*, and reloading the page signs you back in.
 
+When at least one SLO exists, the header also carries an **SLO budget strip**: each SLO's
+budget left, worst first, each linking to its page. With a group selected it shows the
+SLOs that have a key transaction in that group.
+
 ### Reading the trend strip
 
 The strip on **Tests** shows a test's last twelve runs, oldest first. It separates two situations a
@@ -69,6 +75,8 @@ single status cannot:
 | Link a runbook | Test header › **Documentation URL**. One click from any tab when the test goes red | Operator |
 | Set performance targets | **Performance targets** page: the deployment's default T (seconds a run should complete in), Apdex target and window N. A test's own override is on its **Performance** tab | Admin |
 | Alert on slow pages | Test page › **Performance** tab › vitals alert switch, and per-step thresholds beside it. Off by default ([Web Vitals](#web-vitals)) | Admin |
+| Set an SLO for a service | **SLOs › New SLO**: name, owner, key transactions, objectives and period ([SLOs and error budgets](#slos-and-error-budgets)) | Admin |
+| Export a month's SLO report | **SLOs › Monthly report**: a printable page or CSV | Viewer |
 | Export history | `GET /api/tests/<name>/export.csv` | Viewer |
 | Delete a test | `DELETE /api/tests/<name>`: removes its runs, screenshots and traces, a waiting code change and its kept versions, and its uploaded spec file unless another test or draft uses it. A `tests/` file is never removed: delete it on the host. There is no undo, so export first (the delete panel offers the history and the spec) | Admin |
 | Edit a live test's code | Test page › **Source** tab › **Edit**, then **Save and test**. The change waits for a test run and goes live when it passes; the test keeps running its current code until then ([Chapter 5](05-playwright-and-writing-tests.md#editing-a-live-tests-code)) | Admin |
@@ -96,6 +104,12 @@ unavailable) is not scored either. SL1 raises the *Apdex below target* event fro
 values; the threshold K, how many runs in a row below target are worth an event, lives in
 SL1 (Chapter 4).
 
+The Performance tab draws the window as three zones, **Satisfied**, **Tolerating** and
+**Frustrated**, with T as the line between the first two. Each run is a marker placed by
+its duration against the T it was scored with, so runs crowding just past the line show
+at a glance why a score dipped. A failed run sits in Frustrated whatever its duration, and
+the newest run is ringed. Hover a marker for its time.
+
 ### Web Vitals
 
 When a score drops, the step durations say which step was slow; Web Vitals say why that
@@ -114,7 +128,8 @@ between **needs improvement**. These are Google's thresholds.
 
 **Where they show.** The **Performance** tab has *Web Vitals by step*: for each top-level
 step, each vital's median over the scoring window's scheduled runs and the latest run's
-value, both rated. It shows whether or not Apdex scoring is on. A run's page lists *Page
+value, both rated, and a small line of that vital run by run (oldest left, dashed at the
+*good* threshold, the last dot coloured by its rating). It shows whether or not Apdex scoring is on. A run's page lists *Page
 loads*: every load in order, with its step, its URL and its five values. A load that
 started outside any step is listed as such and counts towards no step. An empty table says
 why: *capture off or unavailable* (the run did not capture), *no page loads* (it captured
@@ -161,6 +176,111 @@ set a step's *good* and *poor* lines per vital (seconds, or no unit for CLS) or 
 step to the defaults. A run is judged against the thresholds in force when it was written,
 and a change applies from the next scheduled run. Thresholds belong to the step's name, so
 renaming a step in its spec returns it to the defaults. Manual runs never count.
+
+## SLOs and error budgets
+
+An **SLO** (service level objective) says what a service promises, and the monitor
+checks it against the runs it already makes. Each SLO has a name, an owner (free text: the
+person or team answerable for the service, who need not have an account), an optional
+description, and:
+
+- **Key transactions**: one or more tests whose runs define the service. Only their runs
+  count. Other tests, even in the same group, cannot move the SLO, and a test can be a
+  key transaction of any number of SLOs. Defining SLOs changes nothing about groups or
+  SL1's test and group devices.
+- **An availability objective**, such as 99.5%: the share of the key transactions'
+  scheduled attempts that passed.
+- **An optional speed objective**, such as 95%: the share of the *passed* runs that
+  finished within their own test's T, the T in force when each ran. Failed runs are left
+  out, so an outage is not counted twice. It can be set only while the deployment has a
+  default T ([Performance targets](#performance-targets)). If scoring is later turned off,
+  speed reads *not measured* with a link to that page, and availability carries on.
+- **A period**: **rolling 30 days** (the default, the last 720 hours including the current
+  one) or **calendar month**, midnight on the 1st to midnight on the 1st in the monitor's
+  timezone (`TZ`, `America/New_York` unless you set it).
+
+**Only Admins** create, edit and delete SLOs (**SLOs › New SLO**, or **Edit** on an SLO's
+page); every tier reads them. Every change is recorded with who made it and when, and is
+shown as the SLO's definition history. `npm run seed` never reads or writes SLOs.
+
+**An SLO's name is fixed** once it is created, because SL1 finds the SLO's device by it
+(see [Chapter 4](04-connecting-skylar-one.md#slo-devices)). It must be unique among SLOs,
+at most 128 characters, and contain none of `&`, `#`, `%` and `+`. To rename one, delete it
+and create it again; SL1 then makes a new device.
+
+### How the figures are counted
+
+- **Only scheduled runs count.** *Run now* and test runs of drafts and code changes never
+  do.
+- **Counts are pooled across key transactions**, never averaged: a five-minute test
+  carries three times the weight of a fifteen-minute one, because it makes three times
+  the runs.
+- **Every scheduled attempt counts, planned downtime included.** There are no maintenance
+  windows: a target taken down for maintenance while its test keeps running spends budget,
+  as SRE practice charges planned downtime.
+- **Failures the monitor itself causes count too, for now.** A run the watchdog kills
+  after five minutes, or one that could not start, spends the service's budget. Runs
+  interrupted by the monitor's own shutdown are not counted.
+- **The error budget** is the number of bad runs the objective allows over the **whole
+  period**: `(1 − objective)` of the runs the key transactions' schedules expect in it.
+  *Budget left* is `1 − bad runs so far ÷ allowed`, per measure, and the SLO shows the
+  worse of availability and speed. An overspent budget shows as a negative figure
+  (−40%), not as zero. Because the allowance is the whole period's, one failure early in
+  a month does not empty the budget: a calendar-month SLO at 99.5% over one five-minute
+  test allows about 43 failures, so the first failure leaves about 98%.
+- **Burn rate** is how fast the budget is being spent, as a multiple of the rate that
+  would spend exactly all of it over the period: 1× is sustainable, 10× empties a 30-day
+  budget in three days. It is shown over a **short window** (the current hour and the
+  previous one) and a **long window** (the current hour and the previous six), worse
+  measure first, with the long window's count of bad runs. A window in which runs were
+  expected but none were counted has no burn rate; a window in which nothing was expected
+  (every key transaction paused or deleted) reads 0.
+- **Coverage** is the share of the runs the key transactions' schedules expected so far
+  in the period that actually ran, capped at 100%. It is shown beside every figure and
+  flagged below **90%**, so a quiet period is never read as a good one. A stopped
+  monitor, a paused key transaction, a tick skipped because the previous run was still
+  going, and an attempt whose credentials could not be fetched from the vault all lower
+  **coverage, not availability**. Pausing a key transaction therefore cannot protect a
+  budget quietly: the gap shows in coverage, and in the report. Expected runs come from
+  each test's schedule history, so a schedule change (in the UI, or by a re-seed) is
+  counted from the moment it was made.
+
+### Reading the SLOs pages
+
+**SLOs** lists one row per SLO, worst first: *Budget overspent*, then *Low budget* (under
+25% left), *Low coverage*, *No data* and *No key transactions*. SLOs meeting their
+objectives are collapsed behind a count. Each row has the objectives against their
+actuals, budget left, both burn rates, the trend against the previous period and
+coverage. With a group selected, the list shows SLOs that have a key transaction in that
+group.
+
+An SLO's page shows each key transaction's contribution (runs, failures, slow runs) with a
+link to its test, the budget day by day across the period, the burn rates, coverage and
+the definition history.
+
+**Figures are computed when you look, from the counts already kept.** Creating an SLO
+therefore shows its whole period at once, and editing one recomputes every period it
+touches, closed months included. Each affected period says *definition changed* with the
+date, so a report exported earlier still explains why it differs.
+
+**History reaches back only as far as counts exist.** Availability counts are kept for
+every scheduled run from the release that added SLOs (schema 22), whether or not Apdex
+scoring is on. On upgrade, the history before it is filled from the hourly counts the
+monitor already kept, which exist only for time when scoring was on; nothing older is
+estimated. An SLO whose period starts before its history does shows that as low coverage,
+not as a gap or an error. Counts are kept for 400 days.
+
+**Deleting a test** that is a key transaction removes it from every SLO it belonged to.
+The delete panel names those SLOs before you confirm, and each SLO's history records the
+removal. An SLO left with no key transactions says so everywhere it appears.
+
+### The monthly report
+
+**SLOs › Monthly report**: pick a completed month (the last one is preselected), then **View report** for a printable page or
+**Download CSV**. Any signed-in user can export. The report always covers a calendar
+month, so a rolling SLO's row carries that month's own figures. Each row holds the SLO's
+owner, objectives and actuals, budget left, coverage and whether it was flagged, its state,
+its key transactions and the definition changes that recomputed that month. The group selector narrows it as it does the list.
 
 ## Failures, screenshots and traces
 
@@ -316,7 +436,8 @@ Treat a stale event as "this monitor is overloaded or stuck", not "the applicati
 |---|---|
 | Runs, steps, HTTP errors, page loads (Web Vitals), screenshots | 30 days. Page loads go with their run |
 | Scheduler activity log | 90 days |
-| Hourly run counts (the Performance tab's history) | 400 days. Deleted with their test |
+| Hourly run counts (the Performance tab's history) and availability counts (SLOs) | 400 days. Deleted with their test |
+| SLO definitions and their history | Until deleted. An SLO's history outlives it |
 | Traces | At most two per test (see above) |
 | Test definitions, drafts and their values, users, audit history | Until deleted. A draft's test runs go when it goes live or is deleted |
 | A test's kept code versions and waiting change | For the life of the test; deleted with it |
@@ -373,6 +494,12 @@ re-seed there points a taken-over test back at its host file in `tests/`, which 
 the code from before the first edit. Before re-seeding on the older build, copy the code you
 want back to the host file, or update its definition. Delete `data/specs/_pending/` by hand:
 the older build lists the waiting changes' files there as unregistered specs.
+
+**Rolling back below schema 22** (the release that added SLOs): the older build ignores
+the SLO tables and the availability counts, and SLO devices in SL1 collect nothing. While
+it runs, no availability is counted (the upgrade's fill from the hourly counts runs only
+once), and a re-seed that changes a schedule is not recorded. After upgrading again, the
+SLOs show the rolled-back time as lost coverage.
 
 Monitoring stops only for the few seconds the container takes to restart. SL1 sees at most
 one missed poll. To confirm SL1 is collecting again, check that

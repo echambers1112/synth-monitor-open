@@ -176,10 +176,12 @@ flowchart LR
    A declared name that is not set on the monitor is reported straight away (usually a
    typo). A file that a draft or a test made in the web UI already uses is refused, and
    so is a test whose code was edited in the browser, or its file.
-5. **In SL1**, create a virtual device named after the new group and align *Synth Monitor:
-   Steps* ([Chapter 4, Step 3](04-connecting-skylar-one.md#step-3-one-virtual-device-per-test-group)).
-   A test added to an *existing* group needs nothing in SL1: its steps appear on that
-   group's device at the next poll.
+5. **In SL1**, nothing, if the monitor is discovered: the test's device appears at the
+   next discovery cycle ([Chapter 4, Step 3](04-connecting-skylar-one.md#step-3-discover-the-monitor)).
+   Connecting by group instead, create a virtual device named after a new group and align
+   *Synth Monitor: Steps* ([Chapter 4, Connecting by group instead](04-connecting-skylar-one.md#connecting-by-group-instead));
+   a test added to an *existing* group needs nothing: its steps appear on that group's
+   device at the next poll.
 
 ### Correcting a test
 

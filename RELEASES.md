@@ -4,6 +4,84 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.24.1
+
+This release also carries v0.24.0, v0.23.0, v0.22.0, v0.21.1 and v0.21.0, which were not
+released on their own. Their notes follow this one. If you are upgrading from v0.20.0 or
+earlier, read them all.
+
+**PowerPack 0.9 ships with this release**, the first new PowerPack since 0.6. It installs
+over 0.6, and devices you connected by group keep collecting with no change. It adds:
+
+- **Synth Monitor: Transactions**: one pass or fail per run, the Apdex score against its
+  target and the page-vitals streak, with *transaction failed* (Major) and *Apdex below
+  target* and *page vitals poor* (Minor). Align it beside Steps on a group device, or use
+  discovery. The two Minors stay silent until an Admin turns scoring on, or switches on a
+  test's vitals alert.
+- **Discovery** and the **Synthetic Monitor** card under *Devices › Add Devices*: one SL1
+  device per test, kept in step as tests are added. Optional; Chapter 4 shows how to move
+  an existing monitor to it.
+- **SLO devices**: one per SLO, with *burning fast* (Major) and *budget exhausted*
+  (Critical).
+
+Every part was proven on SL1 12.5.5, each alert raised and cleared on live data, and the
+exported file deleted and reinstalled. [Chapter 4](docs/manual/04-connecting-skylar-one.md)
+lists what is still unproven.
+
+v0.24.1 itself changes **documentation only**: the manual now covers PowerPack 0.9. The
+monitor is the same as v0.24.0.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
+After starting, `/api/health` should report `"version":"v0.24.1"` and
+`"schema_version":22`.
+
+## v0.24.0 (not released on its own; included in v0.24.1)
+
+**SLOs and error budgets.** An Admin defines an SLO over a few key tests on the new
+**SLOs** page: an availability objective, an optional speed objective, and a rolling 30
+days or a calendar month. Everyone sees the error budget left, how fast it is being spent,
+and a monthly report. Planned downtime spends budget. See
+[Chapter 6](docs/manual/06-operating.md#slos-and-error-budgets).
+
+- **New, no sign-in:** `GET /api/slos/latest` lists every SLO's name and figures for
+  Skylar One (never its owner, description, objectives or tests' names). Like
+  `/api/results/latest`, anyone who can reach the monitor can read it, so choose SLO names
+  you are content for that audience to see.
+- **Re-running the seed** now records a schedule it changes in the test's history, as the
+  web UI always did. SLO coverage depends on that history.
+
+**Database migration to schema 22.** It runs on first start. Back up `data/` first. It adds
+four tables and one column, and fills the SLO availability history from the Apdex hourly
+counts the monitor already kept, which exist only for time when scoring was on. On a
+monitor that never scored, SLO history starts at the upgrade, and a calendar-month SLO
+shows *Low coverage* for its first month. Rolling back works:
+[Chapter 6 › Upgrading](docs/manual/06-operating.md#upgrading) says what the older build
+ignores.
+
+## v0.23.0 (not released on its own; included in v0.24.1)
+
+**The Performance tab** shows each run against T as a strip of Satisfied, Tolerating and
+Frustrated zones beside the score, and each Web Vitals cell has a small trend of that
+step's value per run.
+
+## v0.22.0 (not released on its own; included in v0.24.1)
+
+**A results request finds a test by name.** `GET /api/results/latest?group=` now tries
+the value as a test name when no group matches. That is how a device discovered by
+PowerPack 0.8 or later finds its test. A request for a disabled test returns no rows, and
+so does a group whose only test is disabled. The **Deployment** page warns about a test
+whose name cannot work as an SL1 device name.
+
+**Database migration to schema 21**: one table, recording which tests SL1 has asked for.
+
+## v0.21.1 and v0.21.0 (not released on their own; included in v0.24.1)
+
+**A Skylar One tab on every test** says what to do in Skylar One to collect that test (the
+device to create and the applications to align, with copy buttons) and whether Skylar One
+has requested it yet. "Requested" means it asked for the results; it does not prove it
+stored them.
+
 ## v0.20.0
 
 This release also carries v0.19.0 and v0.18.0, which were not released on their own. Their
