@@ -131,6 +131,7 @@ credentials, or exists to create the session:
 | `/login/local` | Break-glass sign-in for built-in Admins. Mounted only under LDAP or OIDC; 404 under built-in accounts, where `/login` is that form. |
 | `/login/oidc`, `/login/oidc/callback` | Sign-in plumbing under OIDC, exempt in the same sense — a route that sends you to the provider, and the one the provider sends you back to, cannot require the session they exist to create. They are mounted only when the method is OIDC; otherwise they 404. |
 | `/setup` | Claiming a monitor with no Admin. It exists for people who cannot have a session, and it is where the gate sends everyone while setup is pending. |
+| `/api/worker/*` | The worker API, on a control plane only (404 on an all-in-one monitor). Exempt from the *session* gate because a worker is not a user, and never unauthenticated: `enroll` requires a join token and every other route the worker's own credential. See [Workers](#workers). |
 
 These stay reachable while the monitor is in setup, so SL1 collection and the
 health check are unaffected by an unclaimed monitor.
@@ -587,10 +588,40 @@ this endpoint exists to break. It always reports every test the container owns.
 | `stale` | Overdue against its own schedule — it should have run and did not |
 | `vault_unreachable` | Credentials could not be retrieved, so the target was **never exercised**. Not a target failure, and no run row exists |
 | `vault_cert_expiring` | The CyberArk client certificate is valid but close to expiry |
+| `near_capacity` | A scheduled run was skipped in the last hour because the monitor was at its concurrency cap |
+| `monitor_failure` | A run failed in the last hour because the monitor broke, not the application. `detail` names how. The run is kept out of the application's results, Apdex and SLOs |
 
 `detail` says why, from a fixed vocabulary: `running_to_schedule`, `never_run`,
 `manual_only`, `disabled`, `unknown_schedule`, `overdue`, `vault_fetch_failed`,
-`cert_expires_soon`.
+`cert_expires_soon`, `skipped_at_capacity`, and the monitor-fault codes
+`browser_launch_failed`, `browser_crashed`, `browser_closed_early`, `worker_died`,
+`out_of_threads`, `watchdog_killed`, `spawn_failed`, and on a control plane
+`awaiting_worker`, `worker_lost`, `unplaceable`, `lease_lapsed`, `buffer_overflow` and
+`vault_blocked_on_worker`.
+
+A `stale` test names its cause in `detail` when it has one: `skipped_at_capacity`, or a
+monitor-fault code when a monitor problem is newer than its last application run, or
+`worker_lost` on a control plane when the test's worker has stopped reporting, or
+`lease_lapsed` / `buffer_overflow` when the gap that made it late was one of those.
+Otherwise it reads `overdue`.
+
+The other control-plane details:
+
+| `detail` | `monitor_state` | Meaning |
+|---|---|---|
+| `unplaceable` | `stale` | No worker is eligible to run the test (none at its location, or none supplies a credential it declares), so nothing runs it. Reported at once, not after two intervals. A manual-only test keeps `manual_only` |
+| `lease_lapsed` | `monitor_failure` | In the last hour, the test's worker lost contact with the control plane, let its lease lapse and stopped running the test for a while |
+| `buffer_overflow` | `monitor_failure` | In the last hour, the test's worker dropped results it could not deliver (over 45 minutes or 1 GB of them), so runs from that stretch are lost |
+| `vault_blocked_on_worker` | `vault_unreachable` | The test's latest attempt ran on a worker that could not retrieve its credentials from the vault. An all-in-one monitor reports `vault_fetch_failed` instead |
+
+None of these carries a worker's name, label, zone, address or credential name.
+
+**After a control plane starts**, for one worker lease (32 minutes), a test whose worker
+has not synced since, or whose worker is still delivering the runs it kept while the
+control plane was down, reads `ok` with `awaiting_worker` rather than `stale`. Its runs
+are on their way, and they land in history by the time they ran; without this the
+first poll after an outage would read every test stale. `last_run` and `seconds_since_last_run` are the test's last
+**application** run: a run the monitor broke is not one.
 
 Both vocabularies are fixed and never free text. This endpoint is auth-exempt,
 so anything in `detail` is readable by an unauthenticated caller — a raw
@@ -734,8 +765,10 @@ The test's full run and step history as `text/csv`, streamed. Sends a
 A test with no runs returns the header row alone, not an empty body.
 Failures keep the JSON error shape; only success is CSV.
 
-The `error` column carries the bounded summary, as the JSON routes do. The
-column set is unchanged — nothing was added for the full text.
+The `error` column carries the bounded summary, as the JSON routes do; nothing was added
+for the full text. The last column, `monitor_fault`, is the run's monitor-fault code
+(`browser_crashed`, `watchdog_killed`, …) when the monitor rather than the application
+failed it, and empty otherwise and on step rows. Columns are only ever appended.
 
 ### `POST /api/tests/:name/run` — **Operator**
 
@@ -748,6 +781,15 @@ Trigger a run immediately, outside the schedule.
 | 404 | `{"error": "Test not found"}` | |
 | 422 | `{"error": "This test's definition does not name a runnable spec file."}` | |
 | 503 | `{"error": "The scheduler is not available."}` | No scheduler attached to this process. |
+| 503 | `{"error": "…", "status": "at-capacity"}` | The monitor is at its concurrency cap. Try again shortly. |
+| 202 | `{"ok": true, "status": "dispatched"}` | **Control plane.** Sent to the worker that holds the test, which starts it on its next sync. The attempt is already on Activity. |
+| 503 | `{"error": "…", "status": "no-eligible-worker"}` | **Control plane.** No connected worker holds the test, so nothing was sent or queued. `error` says why: the worker holding it is not connected, the test is moving to another worker, no worker can run it (with placement's reason), or the test is disabled. A disabled test cannot be Run now on a control plane. |
+
+On a control plane, Run now goes only to the test's own worker, never to another, so it
+cannot overlap the test's scheduled run. A dispatched run no worker picks up within 30
+seconds is closed with that reason on Activity and never runs later; one picked up and not
+reported within 10 minutes is closed as unreported, and a result that arrives later
+replaces that.
 
 ### `POST /api/tests` — **Admin**
 
@@ -995,6 +1037,27 @@ Returns `{ "ok": true, "groups": [...] }`; `400` if `groups` is not an array,
 `404` for an unknown test. **A group is part of the SL1 contract:** moving a test
 to another group moves it to another Virtual Device's poll, and the old device
 stops seeing it.
+
+### `PATCH /api/tests/:name/labels` — **Admin**, control plane only
+
+Where a test runs: its location and, optionally, its network zone, in the
+vocabulary of worker labels. Mounted only when `SYNTH_ROLE=control-plane`; an
+all-in-one monitor runs every test itself and answers `404`.
+
+```json
+{ "labels": ["location=Paris", "zone=dmz"] }
+```
+
+At most one `location=` and one `zone=`; each value is 1 to 64 letters, digits,
+spaces, dots, underscores or hyphens, starting with a letter or digit. An empty
+array is no labels: the deployment's default location (the first location any
+worker reported), any zone. Returns `{ "ok": true, "labels": [...] }`; `400`
+for a body that is not an array (checked before validation, so `null` never
+becomes `[]`) or a label outside the vocabulary, `403` below Admin, `404` for
+an unknown test. Audited in the test's history. The change re-runs placement:
+a test is never placed on a named worker, and a test already running elsewhere
+is never moved in one step. In this version a running test is not moved at
+all: it stays on its worker, and its placement says which worker could take it.
 
 ### `PATCH /api/tests/:name/file-path` — **Admin**
 
@@ -1446,7 +1509,10 @@ Any of `groups` (an array; a near-duplicate of an existing group is `409` with
 the existing spelling), `cron_schedule` (one of the offered intervals),
 `ignore_https_errors` (boolean), and `fault_name` with `fault_value` (a
 variable with a stored setting, and a value different from it), plus
-`expectedRevision`.
+`expectedRevision`. On a control plane, also `labels` (as for
+`PATCH /api/tests/:name/labels`), copied to the test at Go live; elsewhere
+`labels` is `400`, and the draft's state carries `labels` (`{ location, zone }`)
+on a control plane only.
 
 ### `POST /api/drafts/:id/trials` — **Admin**
 
@@ -1455,7 +1521,14 @@ Start a test run: `{"kind": "normal" | "fault", "expectedRevision": n}`.
 nothing counts: it is excluded from the test's history, Failures, Activity and
 SL1, and removed when the draft goes live or is deleted. `409` while one is in
 progress; a `fault` run needs a fault switch and a passing normal run on the
-current file and values. `503` when this monitor cannot start runs.
+current file and values. `503` when this monitor cannot start runs, or with
+`"status": "at-capacity"` at the concurrency cap.
+
+On a control plane the run is sent to a worker that the draft's labels and declared
+credentials make eligible (the checklist's own answer), and the response is the same
+`202 {"logId": n}`. With no such worker connected it is
+`503 {"error": "…", "status": "no-eligible-worker"}`, with the reason, and nothing is
+queued.
 
 ### `GET /api/drafts/:id/trials/:logId` — **Admin**
 
@@ -1553,9 +1626,13 @@ Save: `{"code": "…", "baseHash": "…"}`. `201`:
   "trial": { "outcome": "started", "logId": 41 } }
 ```
 
-`code` is what was stored, after the fixture import rewrite. When the test run
-could not start, `trial` is `{"outcome": "test-running" | "vault-unreachable" | …, "message": "…"}`
-and the change is saved: run it again later.
+`code` is what was stored, after the fixture import rewrite. On a control plane a
+started test run reads `{"outcome": "dispatched", "logId": 41}`: it was sent to the worker
+that holds the live test. When the test run could not start, `trial` is
+`{"outcome": "test-running" | "vault-unreachable" | "no-eligible-worker" | …, "message": "…"}`
+and the change is saved: run it again later. `no-eligible-worker` (control plane only)
+means the worker holding the test is not connected or none holds it; `message` gives the
+reason.
 
 | Status | Meaning |
 |---|---|
@@ -1577,7 +1654,9 @@ interrupted or failed for reasons outside the code. `{}`. `202 {"logId": n}`.
 `409` while its test run is in progress, while a scheduled run of the test
 holds its slot, or when the live code changed since the change was saved
 (open the editor again); `404` when nothing waits; `503` when this monitor
-cannot start test runs.
+cannot start test runs, and on a control plane when no connected worker holds the
+test, with the reason in `error`. On a control plane a started run is sent to the
+test's worker and answers the same `202 {"logId": n}`.
 
 ### `POST /api/tests/:name/spec-change/accept` — **Admin**
 
@@ -1944,6 +2023,277 @@ change required` elsewhere can confirm why.
 
 ---
 
+## Workers
+
+These routes exist only on a control plane (`SYNTH_ROLE=control-plane`). On an
+all-in-one monitor every one of them answers `404`.
+
+### For Admins: join tokens and workers
+
+JSON-only, like the account actions: any `Content-Type` but `application/json`
+is `415`, a body that is not a JSON object is `400` (send `{}` when there are no
+fields), and the tier check runs first, so a non-Admin gets `403` whatever they
+send. Each change writes a `worker_audit` row naming the Admin.
+
+#### `POST /api/worker-tokens` — **Admin**
+
+Issue a join token.
+
+```json
+{ "location": "London", "zone": "dmz" }
+```
+
+`location` is required and `zone` is optional. Each is 1 to 64 letters, digits,
+spaces, dots, underscores or hyphens, starting with a letter or digit. They
+become the labels `location=London` and `zone=dmz`, which every worker that
+enrolls with the token keeps.
+
+`201`, with `Cache-Control: no-store`:
+
+```json
+{
+  "id": 3,
+  "token": "sjt_3_…",
+  "labels": ["location=London", "zone=dmz"],
+  "fingerprint": null,
+  "fingerprintCommand": "openssl s_client -connect <control-plane-host>:443 …"
+}
+```
+
+`token` is shown this once. Only its SHA-256 is stored, so it cannot be shown
+again. `fingerprint` is the SHA-256 fingerprint of the certificate the public
+address (`SYNTH_PUBLIC_URL`) presents, for a worker to pin as
+`SYNTH_CONTROL_PLANE_FINGERPRINT`; it is `null` when that address is not set,
+is not https or did not answer, and `fingerprintCommand` is then the command
+for reading it.
+
+#### `POST /api/worker-tokens/:id/revoke` — **Admin**
+
+No new worker can enroll with the token. Workers it already enrolled are not
+affected. `200 {"id": 3, "revoked": true}`; `404` for an unknown id; `409` if it
+is already revoked.
+
+#### `POST /api/workers/:id/revoke` — **Admin**
+
+The worker's next request is refused with `403`. Its tests stay assigned to it
+until its lease runs out, so drain a worker before revoking it. `200`, `404` and
+`409` as above.
+
+### For workers
+
+A worker is not a user. These routes take no session, and a session cookie sent
+to them is ignored. Every JSON body carries `protocol`, the worker protocol
+version (currently `1`); a control plane serves its own version and the one
+before it, and answers anything else `426` with `{"error": "…", "protocol": N}`,
+where `N` is the version the worker needs.
+
+#### `POST /api/worker/enroll` — a join token
+
+```json
+{ "protocol": 1, "join_token": "sjt_3_…", "name": "worker-london-1" }
+```
+
+`name` is what the worker calls itself (1 to 128 printable ASCII characters); it
+is shown to Admins and is not an identity. `201`, with `Cache-Control: no-store`:
+
+```json
+{ "protocol": 1, "worker_id": 12, "credential": "swc_12_…", "labels": ["location=London", "zone=dmz"] }
+```
+
+`credential` is shown this once. `401 {"error": "The join token was not accepted."}`
+for a token that is wrong, unknown, malformed, revoked or expired, with no
+difference between them. Limited to 10 requests a minute per source address.
+
+Every route below needs `Authorization: Bearer <credential>`: `401` without a
+valid one, `403` once the worker is revoked. Each is limited to 300 requests a
+minute per worker.
+
+#### `POST /api/worker/sync`
+
+```json
+{ "protocol": 1, "credential_names": ["SHOP_USER", "SHOP_PASSWORD"], "vault_capable": false }
+```
+
+`credential_names` are the names of the environment variables the worker can
+supply to a test, never their values. An optional `labels` array may repeat the
+worker's labels; a label its join token did not carry is `403` and is audited.
+
+Every accepted sync renews the worker's lease. A worker holds its assignments
+for 30 minutes after its last acknowledged sync (counted from when it sent it)
+and stops scheduling them a minute before that; the control plane moves a
+silent worker's tests only 32 minutes after the last sync it received,
+counting from its own start when it has restarted since. Three optional fields
+carry the rest of the lease's conversation:
+
+```json
+{
+  "protocol": 1, "credential_names": [], "vault_capable": false,
+  "released": [{ "test_id": 41, "location": "London", "epoch": 7 }],
+  "gaps": [{ "test_id": 41, "location": "London", "epoch": 7,
+             "from": "2026-11-17T10:29:00.000Z", "to": "2026-11-17T10:41:15.000Z", "reason": "lease-lapsed" }],
+  "departing": false
+}
+```
+
+`released` acknowledges `releasing` assignments the worker has let go of: it
+stopped scheduling them, their runs in flight ended, and their results were
+delivered. Only the epoch the worker holds counts; the test is then assigned
+afresh, with a new epoch. `gaps` reports the times it stopped running a test
+because its lease lapsed (`lease-lapsed`), or the results it dropped from a full buffer
+(`buffer-overflow`); the control plane keeps each once, and only for a test that worker
+held under that epoch at the time. `departing: true` is a
+worker's last sync before it shuts down on purpose: every test it holds is
+released at once, with no gap, and it is given none until it syncs again.
+
+```json
+{
+  "protocol": 1,
+  "revision": "9f2c41d0a7b3e685",
+  "timezone": "Europe/London",
+  "assignments": [{
+    "test_id": 41,
+    "location": "London",
+    "epoch": 7,
+    "state": "assigned",
+    "test": {
+      "name": "Checkout",
+      "cron_schedule": "*/5 * * * *",
+      "spec_hash": "3f9a…(64 hex digits)",
+      "ignore_https_errors": false,
+      "env_scope": ["SHOP_USER", "SHOP_PASSWORD"],
+      "vault_coordinates": null,
+      "values": { "SHOP_USER": "monitor@example.com" },
+      "apdex": { "scoring": "on", "tMs": 8000, "target": 0.85, "windowN": 20 },
+      "vitals_thresholds": [{ "step_name": "checkout__open_basket", "metric": "lcp", "good": 2500, "poor": 4000 }]
+    }
+  }],
+  "commands": []
+}
+```
+
+`timezone` is the control plane's cron time zone (an IANA name): the worker
+schedules every assigned test in it, whatever its own `TZ`. Each assignment's
+`test` carries everything a run of it reads: `spec_hash` is the SHA-256 of the
+spec's current code, fetched with `GET /api/worker/specs/:hash` (`null` when the
+control plane cannot read the file); `env_scope` is the declared variable list
+(`null` is unscoped, which a worker refuses to run); `values` holds stored
+settings by name, with `null` meaning "use the spec's default" (a stored secret
+is never sent); `apdex` is `{"scoring": "off"}` or the effective target as shown;
+`vitals_thresholds` lists the test's per-step Web Vitals thresholds.
+
+`revision` is a hash of `timezone` and `assignments`, so it changes whenever
+either does, including any field of an assignment's `test`. `state` is
+`assigned` or `releasing` (stop scheduling it).
+
+`commands` lists what the worker is asked to do outside its schedule, each
+`{"id": n, "type": "…", "payload": {…}}`. Each command is handed over once, on one sync,
+and never to a worker whose sync says `departing: true`. A worker ignores a type it does
+not know. Two types exist:
+
+- **`run`**: Run now, a draft's test run, or a live test's change trial, dispatched by the
+  control plane. The attempt is already claimed; the worker runs it under the identity
+  given and ships one bundle however it ends.
+
+  ```json
+  {
+    "id": 88, "type": "run",
+    "payload": {
+      "kind": "manual",
+      "run_uuid": "6f1c…",
+      "test_id": 41,
+      "change_id": null,
+      "location": "London",
+      "assignment": { "epoch": 7, "location": "London" },
+      "test": { "name": "Checkout", "spec_hash": "…", "…": "as an assignment's test" }
+    }
+  }
+  ```
+
+  `kind` is `manual`, `draft-trial` or `change-trial`. `test_id` and `assignment` are set
+  for `manual` only (its bundle is filed under the test and carries the owner's epoch);
+  `change_id` for `change-trial`. `test` has an assignment's `test` shape, and
+  `spec_hash` names the code to run, fetched with `GET /api/worker/specs/:hash`. A trial's
+  `apdex` is `{"scoring": "off"}`. A `run` not taken within 30 seconds expires and is
+  never handed over.
+- **`trace-request`**: `{"run_uuid": "…"}`. An Operator asked for the failure trace this
+  worker kept for that run. The worker answers with
+  `POST /api/worker/traces/:runUuid` or `…/missing`.
+
+The first location any worker reports on a sync becomes the deployment's
+default location, where every unlabelled test runs; it is set once and never
+moved by a later location. A sync that changes what the worker reports, or
+that brings it back after more than 60 seconds without one, re-runs placement
+before the assignments are read, so the response already carries what it was
+given. A test is placed only on a worker that is not revoked, has synced in the
+last 60 seconds, carries the test's location (and zone, if the test has one),
+and reports every declared credential name nothing else supplies: a stored
+value needs no worker, and a name with a vault coordinate needs
+`vault_capable: true`. A test that declares no credential list is never placed
+(declare its credentials).
+
+#### `POST /api/worker/results`
+
+`{ "bundles": [ … ] }`, up to 8 MiB and at most 50 bundles; more than 50 is
+`400` and none of them is read. The response has one receipt per bundle, in
+order:
+
+```json
+{ "results": [
+  { "id": "…", "ack": true,  "outcome": "stored" },
+  { "id": "…", "ack": true,  "outcome": "duplicate" },
+  { "id": "…", "ack": true,  "outcome": "refused", "reason": "not-owned" },
+  { "id": "…", "ack": false, "outcome": "held", "reason": "unsupported-version", "needs": 1 },
+  { "id": "…", "ack": false, "outcome": "retry" }
+] }
+```
+
+`ack: true` means the worker deletes the bundle; `ack: false` means it keeps it.
+Each bundle carries the assignment it ran under, `"assignment": {"epoch": 7,
+"location": "London"}`. A bundle is stored only when the calling worker held
+that test under that epoch when the run started (within a minute either side),
+filed under that test's name, from a scheduled run, or from a run the control plane
+dispatched to that worker under that identity; a run buffered before its test moved is
+therefore still stored. Anything else is refused and recorded as
+a monitor problem (`not-owned`). A stored run and attempt record the worker,
+location and epoch.
+
+#### `POST /api/worker/artifacts/:bundleId/screenshot`
+
+The failure screenshot of the run in bundle `:bundleId`, sent before that bundle
+as `Content-Type: image/png`, up to 5 MiB. `201 {"stored": true}`; `400` for a
+body that is not a PNG; `415` for another content type; `429` when 200 uploads
+from this worker are already waiting for their results. The bundle then carries
+`"screenshot": {"uploaded": true}` and never a path.
+
+A bundle's run may carry `"trace_on_worker": true`: the worker kept that failed run's
+trace on its own volume. The control plane then offers the trace for download and fetches
+it on request ([`GET /api/runs/:runId/trace`](#get-apirunsrunidtrace--operator)). It is
+refused on a trial's run and on a run with no `run_uuid`.
+
+#### `POST /api/worker/traces/:runUuid`
+
+The trace a `trace-request` command asked for, as `Content-Type: application/zip`, at most
+64 MiB. Accepted only for a request handed to the calling worker and not yet answered. The
+trace is held in memory for the Operator's download and never written to the control
+plane's volume. `201 {"stored": true}`; `400` for an empty body; `404` when nothing asked
+this worker for that run's trace; `413` when it is too large; `415` for another content
+type.
+
+#### `POST /api/worker/traces/:runUuid/missing`
+
+The worker no longer has that run's trace. The run then offers no trace. Accepted only for
+a request handed to the calling worker: `200 {"cleared": true}`, otherwise `404`.
+
+#### `GET /api/worker/specs/:hash`
+
+The code of the test whose current spec file has this SHA-256, as `text/plain`.
+`404` unless that test is assigned to the calling worker or is being handed to
+it. It also serves the code of a `run` command dispatched to the calling worker (a
+draft's file, or a waiting change's code) while that run's attempt is open, and to no
+other worker.
+
+---
+
 ## Runs and logs
 
 ### `GET /api/runs/latest` — Viewer
@@ -1976,6 +2326,28 @@ Returns `404 {"error": "No trace for this run"}` when the run does not exist,
 kept no trace, or the file is gone. Only two traces per test are kept: the
 first and the latest failure of its most recent outage. Every served download
 is logged at `warn` with `user`, `runId` and `test` fields.
+
+**On a control plane** a run's trace stays on the worker that ran it; the control
+plane never writes one to its volume. Ask for it with
+`POST /api/runs/:runId/trace/request` (**Operator**, a JSON object body such as `{}`,
+`Sec-Fetch-Site: cross-site` refused): the worker sends it on its next sync. That POST
+answers `202 {"status": "fetching"}`, `200 {"status": "ready"}` when it has already
+arrived, or the `503` and `410` below. The GET itself never asks: it writes nothing, so a
+link to it is safe to follow.
+
+| Response | Meaning |
+|---|---|
+| `202 {"status": "not-requested", "message": "…"}` | Nobody has asked for it yet (or the last request went unanswered). POST the request first |
+| `202 {"status": "fetching", "message": "…"}` | The worker has been asked. Ask again in a few seconds |
+| `200` `application/zip` | The trace has arrived. It is **served once**: the copy is dropped as it is sent |
+| `503 {"status": "worker-offline", "error": "…"}` | The worker keeping the trace is not connected. Try again when it is |
+| `410 {"status": "gone", "error": "…"}` | The worker was revoked or its lease ran out, so the trace is no longer available |
+| `404 {"error": "No trace for this run"}` | The worker reported it no longer has the file |
+
+`?status=1` reports `200 {"status": "ready"}` once the trace has arrived without serving
+it, and otherwise answers as above; the page polls it and then downloads. An arrived trace
+is held in memory until it is downloaded or for an hour, whichever comes first (at most 16
+traces, 256 MiB in all; the oldest goes first).
 
 ### `GET /api/logs` — Viewer
 
@@ -2031,6 +2403,7 @@ group renders all groups with a notice rather than an empty table.
 | GET | `/api/results/latest?group=` | none |
 | GET | `/api/runs/:runId/screenshot` | none |
 | GET | `/api/runs/:runId/trace` | **Operator** |
+| POST | `/api/runs/:runId/trace/request` | **Operator** (control plane: ask a worker for a kept trace) |
 | GET | `/api/monitor/status` | none |
 | GET | `/api/tests` | Viewer |
 | GET | `/api/tests/:name` | Viewer |
@@ -2083,6 +2456,13 @@ group renders all groups with a notice rather than an empty table.
 | POST | `/api/slos` | **Admin** |
 | PUT | `/api/slos/:id` | **Admin** |
 | DELETE | `/api/slos/:id` | **Admin** |
+| POST | `/api/worker-tokens` | **Admin** (control plane) |
+| POST | `/api/worker-tokens/:id/revoke` | **Admin** (control plane) |
+| POST | `/api/workers/:id/revoke` | **Admin** (control plane) |
+| POST | `/api/worker/enroll` | a join token |
+| POST | `/api/worker/sync`, `/api/worker/results`, `/api/worker/artifacts/:bundleId/screenshot` | a worker credential |
+| GET | `/api/worker/specs/:hash` | a worker credential |
+| POST | `/api/worker/traces/:runUuid`, `/api/worker/traces/:runUuid/missing` | a worker credential |
 
 "Viewer" means any signed-in user. Every deployment requires sign-in: only the
 paths listed under [Paths reachable without a session](#paths-reachable-without-a-session)

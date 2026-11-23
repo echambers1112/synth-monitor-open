@@ -17,8 +17,28 @@ All of these are set in `.env` on the monitor host. Recreate the monitor after a
 | `TESTS_DIR` | `/app/tests` | Where specs are discovered. Must match the `tests` volume mount |
 | `PLAYWRIGHT_IGNORE_HTTPS_ERRORS` | `false` | Global target-certificate bypass. Prefer the per-test TLS toggle |
 | `DEBUG_BIND_ADDRESS` | `127.0.0.1` | Interface the `debug` service publishes on |
+| `MAX_CONCURRENT_RUNS` | from the container limits | Most runs in flight at once. Unset, it is `(pids_limit − 50) ÷ 100` or `(memory − 256 MB) ÷ 450 MB`, whichever is smaller, where memory is the container's limit or, without one, the host's. A value that is not a positive whole number is logged and ignored ([Chapter 6 › Capacity](06-operating.md#capacity)) |
 | `SYNTH_WEB_VITALS` | unset (capture on) | `off` turns Web Vitals capture off for every test. Any other value is logged at start and leaves capture on. Delivered to every test whatever its `env_scope` ([Chapter 6 › Web Vitals](06-operating.md#web-vitals)) |
 | `TRUSTED_PROXY_ADDRS` | the address `nginx` resolves to | Proxy addresses whose `X-Real-IP` header names the client for rate limiting and sign-in throttling. Set it only when the reverse proxy is not the bundled `nginx` service; entries that are not IP addresses are logged and ignored |
+
+### Control plane and workers
+
+Unset, the monitor runs as one container, as it always has. See
+[Chapter 6 › Control plane and workers](06-operating.md#control-plane-and-workers).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SYNTH_ROLE` | unset (`all-in-one`) | `all-in-one`, `control-plane` or `worker`. Unset or empty is `all-in-one`. Any other value stops the container at start-up |
+| `SYNTH_CONTROL_PLANE_URL` | unset | **Worker, required.** The control plane's address. Must be `https://`, with no username or password in it |
+| `SYNTH_JOIN_TOKEN` | unset | **Worker.** The join token issued on the control plane's Deployment page, exchanged once for the worker's own credential. Required until that credential is stored as `worker-credential.json` beside the worker's database; ignored, with a warning, once it is |
+| `SYNTH_CONTROL_PLANE_CA` | unset | **Worker.** Path to a PEM CA bundle the control plane's certificate must chain to |
+| `SYNTH_CONTROL_PLANE_FINGERPRINT` | unset | **Worker.** The control plane certificate's SHA-256 fingerprint: 64 hexadecimal digits, with or without a colon between each pair. A worker needs this or `SYNTH_CONTROL_PLANE_CA` (or both); no setting turns the check off |
+
+On a control plane, `SYNTH_PUBLIC_URL` (above) is also where the Deployment page reads the
+certificate fingerprint it shows when an Admin issues a join token. Without it, or when it
+is not `https://` or does not answer, the page shows the `openssl` command for reading the
+fingerprint instead. On a worker, `MAX_CONCURRENT_RUNS` and the container limits set that
+worker's own cap; a control plane runs no test.
 
 ### Starter tests
 
@@ -84,9 +104,13 @@ or two matches, returns no steps.
 
 `GET /api/monitor/status` (no sign-in, no group) returns one entry per test:
 `test_name`, `monitor_state` (`ok` · `stale` · `vault_unreachable` ·
-`vault_cert_expiring`), `detail` (`running_to_schedule` · `never_run` · `manual_only` ·
-`disabled` · `unknown_schedule` · `overdue` · `vault_fetch_failed` · `cert_expires_soon`),
-`last_run` and `seconds_since_last_run`.
+`vault_cert_expiring` · `near_capacity` · `monitor_failure`), `detail` (`running_to_schedule` ·
+`never_run` · `manual_only` · `disabled` · `unknown_schedule` · `overdue` · `vault_fetch_failed` ·
+`cert_expires_soon` · `skipped_at_capacity` · `browser_launch_failed` · `browser_crashed` ·
+`browser_closed_early` · `worker_died` · `out_of_threads` · `watchdog_killed` · `spawn_failed`,
+and on a control plane `awaiting_worker` · `worker_lost` · `unplaceable` · `lease_lapsed` ·
+`buffer_overflow` · `vault_blocked_on_worker`),
+`last_run` and `seconds_since_last_run` (the last application run; a monitor problem is not one).
 
 Full detail: [`api.md`](../api.md#sl1-integration).
 
@@ -119,9 +143,9 @@ definition change, kept after its SLO is deleted) and `run_availability_counts` 
 and hour: scheduled attempts, passed and failed; 400 days, deleted with the test). No SLO
 figure is stored: each is computed from the counts when it is read.
 
-## PowerPack contents (v0.9)
+## PowerPack contents (v0.9.1)
 
-v0.9 is the current file. It contains everything in the three tables below: what v0.6 and
+v0.9.1 is the current file, with the same content as v0.9. It contains everything in the three tables below: what v0.6 and
 v0.7 added, then discovery (v0.8), then SLO devices (v0.9).
 
 | Type | Name | Notes |
@@ -199,6 +223,22 @@ an Admin. Prefix each with `docker compose exec monitor` (Podman bundle:
 
 It refuses to run as root, and refuses a database at a different schema version from its
 own build. Details: [Sign-in reference › The account command](../reference/authentication.md#the-account-command).
+
+## Split command
+
+Converts an all-in-one monitor into a control plane
+([Chapter 6 › Converting an all-in-one monitor](06-operating.md#converting-an-all-in-one-monitor)).
+Run it inside the monitor container, with the same prefix as the account command.
+
+| Command | Does |
+|---|---|
+| `node dist/cli/split.js preflight [--workers <file.json>]` | Lists everything that would stop this monitor working as a control plane with workers, by test or draft. With `--workers`, checks each test's location and credentials against the planned workers. Exits 1 while anything blocks |
+| `node dist/cli/split.js convert [--workers <file.json>]` | Runs the pre-flight and refuses if anything blocks. Otherwise backs up the database beside it as `backup-before-split-<time>.db` and prints the steps to finish. Changes no row |
+
+The workers file is a JSON array of
+`{ "name": …, "labels": ["location=…", "zone=…"], "credentials": ["NAME", …], "vault": false }`;
+every worker needs a `location=` label. Like the account command, it refuses to run as root
+and refuses a database at a different schema version from its own build.
 
 ## Troubleshooting the monitor
 

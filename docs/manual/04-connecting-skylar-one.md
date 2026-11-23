@@ -35,12 +35,15 @@ flowchart LR
 - [ ] `SYNTH_PUBLIC_URL` is set, so events carry a link to the failure.
 - [ ] The SL1 Data Collector that will poll the monitor can reach it on **TCP 443**.
       From the collector: `curl -k https://<monitor>/api/health`.
-- [ ] You have SL1 12.5 or later, and an account that can install PowerPacks and create
-      devices, credentials and services.
-- [ ] You have the PowerPack file, `Synthetic_Monitor_Version-0_9.em7pp`. It comes with
+- [ ] You have SL1 12.3 or later, and an account that can install PowerPacks and create
+      devices, credentials and services. On 12.3 the card is not shown; see
+      [Known limitations](#known-limitations).
+- [ ] You have the PowerPack file, `Synthetic_Monitor_Version-0_9_1.em7pp`. It comes with
       the release, and the release's `SHA256SUMS.txt` verifies it; see
       [`sl1/README.md`](../../sl1/README.md). It does everything in this chapter: discovery
-      (v0.8 or later), SLO devices (v0.9) and connecting by group.
+      (v0.8 or later), SLO devices (v0.9 or later) and connecting by group. v0.9.1 has
+      the same content as v0.9, built on SL1 12.3 so that it installs there too; the v0.9
+      file refuses to install on 12.3 or 12.4 ("PowerPack created by newer EM7 build").
 
 ## Step 1: Import the PowerPack
 
@@ -128,10 +131,17 @@ Monitor*, carrying two Dynamic Applications:
 Discovery runs every 15 minutes. To see the devices straight away, press **Run Now** on
 *Synth Monitor: Discovery* on the root device.
 
-**If the card is not offered**, make the root device by hand: **Devices › Create Virtual
-Device**, with device class **Synthetic Monitor | Monitor**, then on its **Collections**
-tab align **Synth Monitor: Monitor Health** and **Synth Monitor: Discovery**, both with the
-credential from Step 2. Everything below the root is the same.
+**If the card is not offered**, make the root device by hand. The card does only two
+things, and these are they:
+
+1. **Devices › Create Virtual Device** (classic UI: **Registry › Devices › Create Virtual
+   Device**), with device class **Synthetic Monitor | Monitor**, and the organization and
+   collector your site requires.
+2. On its **Collections** tab, align **Synth Monitor: Monitor Health**, **Synth Monitor:
+   Discovery** and **Synth Monitor: SLO Discovery**, each with the credential from Step 2.
+
+Everything below the root is the same. On SL1 12.3 the card is never offered (see
+[Known limitations](#known-limitations)), so this is the way to connect a monitor there.
 
 Each test's page in the monitor has a **Skylar One** tab, beside Schedule, which leads
 with these steps and the test's device name, with copy buttons. The Group item of a draft
@@ -512,6 +522,17 @@ themselves, and an overspent SLO raised *budget exhausted* again. Before the exp
   name with spaces. All four SLO events raised and cleared on live data: *burning fast*
   (Major) and *budget exhausted* (Critical), then *burn rate back to normal* and *budget
   restored* (Healthy).
+
+- **SL1 12.3** (v0.9.1, the same content built on SL1 12.3.1): the same delete and
+  reinstall proof. Every Dynamic Application collected, discovery made one device per test
+  and per SLO, and *budget exhausted*, *step failed*, *transaction failed* and *Apdex below
+  target* raised. The Healthy recoveries and *burning fast* were not raised on 12.3; their
+  definitions are identical to the 12.5.5 ones above.
+
+**On SL1 12.3 the Synthetic Monitor card does not appear under Add Devices.** That page
+shows only the first 10 card groups, 12.3 ships 10, and this one sorts after them. The
+card is installed (the PowerPack editor lists it) and appears on 12.5. Until then, make the
+root device by hand as described under [If the card is not offered](#step-3-discover-the-monitor).
 
 What is still unproven:
 

@@ -4,6 +4,57 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.25.2
+
+This release also carries v0.25.1 and v0.25.0, which were not released on their own. If
+you are upgrading from v0.24.1, everything below is new to you.
+
+**PowerPack 0.9.1 ships with this release.** It has the same content as 0.9, built on SL1
+12.3.1, so it installs on SL1 12.3 and later (0.9 refused to install below 12.5). It also
+corrects the four SLO event policies' descriptions, which in 0.9 carried the Transactions
+text. If 0.9 is already installed and working, you do not need to reinstall. On SL1 12.3
+the *Synthetic Monitor* card is not offered under *Add Devices*; Chapter 4 shows how to
+make the root device by hand.
+
+What changed in the monitor:
+
+- **Concurrent runs are capped.** The monitor limits how many runs it starts at once and
+  derives the limit from the container's `pids_limit`. The supplied `docker-compose.yml`
+  now sets 1024 (about 9 runs at once). **If you keep your own compose file with a lower
+  `pids_limit`, raise it or set `MAX_CONCURRENT_RUNS` before upgrading**: 400 gives a cap of
+  3, which skips runs on a monitor whose tests overlap more than that. The Deployment page's
+  *Concurrent runs* row shows the cap and how close the monitor came to it.
+- **Skipped ticks are recorded.** A scheduled tick that starts no run (the previous run is
+  still going, or the cap is full) appears on Activity as *skipped*, and
+  `/api/monitor/status` can report `near_capacity`. A skip is never a failure.
+- **Failures the monitor caused are told apart.** A browser that failed to launch or
+  crashed, thread exhaustion, or a run the watchdog had to stop is labelled *Monitor
+  problem* and reported as tester health (`monitor_failure` on `/api/monitor/status`),
+  not as an application failure: it counts against neither Apdex nor SLO availability.
+- **Runs reach the database through an outbox.** Each run is written to
+  `data/outbox/` first and then stored by the server. Nothing changes in day-to-day use.
+- **Control plane and workers (optional).** With `SYNTH_ROLE` unset the monitor runs
+  every test itself, exactly as before. Setting it splits the monitor into a control plane
+  and workers that run tests in other places; see *Control plane and workers* in
+  [Chapter 6](docs/manual/06-operating.md#control-plane-and-workers).
+- **Smaller image.** The monitor image carries only Playwright's headless browser. The
+  image archive is about 610 MB, down from about 920 MB.
+- **Licence.** The monitor is MIT-licensed. `LICENSE` and `NOTICE.md` (where the
+  third-party notices are) are in the deploy zip and in the image.
+
+v0.25.2 itself changes **documentation only**: Chapter 0 step 6 now reads the setup code
+with `grep -A5` (`-A4` stopped one line short of the code), and the manual names PowerPack
+0.9.1.
+
+**The database migrates from schema 22 to 28** on first start, keeping every run, test,
+account and SLO. Back up `data/` first, as for every upgrade. If you roll back to v0.24.1
+or earlier afterwards, delete `data/outbox/` by hand: the older image never reads it.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
+After starting, `/api/health` should report `"version":"v0.25.2"` and
+`"schema_version":28`. Then open the Deployment page and check the *Concurrent runs* row.
+
 ## v0.24.1
 
 This release also carries v0.24.0, v0.23.0, v0.22.0, v0.21.1 and v0.21.0, which were not

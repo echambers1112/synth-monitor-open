@@ -131,6 +131,8 @@ flowchart LR
    ```bash
    npx playwright test tests/expenses/portal.spec.ts            # from a repository checkout
    ```
+   A run started this way reaches the monitor's history within a minute, while the monitor
+   is running, as a manual run with no performance rating.
    To *watch* the browser, start the `debug` service and open noVNC
    ([Chapter 6](06-operating.md#watching-a-test-run-debug-mode)).
 3. **Add it in the web UI**, as an Admin. On **Tests**, open **Add a test from a spec

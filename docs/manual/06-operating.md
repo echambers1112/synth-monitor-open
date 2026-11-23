@@ -9,7 +9,7 @@ Open `https://<monitor>/ui`. Eight destinations sit in the left-hand navigation:
 | **Overview** | *How is everything doing?* Every test as a tile, broken ones first, with the last six hours of durations. Refreshes itself every minute |
 | **Tests** | The full inventory: every test with its schedule, a twelve-run trend strip and its last result. Admins add tests here, each starting as a draft |
 | **Failures** | What is broken across all tests: the error, the failure screenshot and, for Operators, trace downloads |
-| **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks |
+| **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks and monitor problems |
 | **SLOs** | *Is each service keeping its promise this period?* Every SLO with its objectives, error budget left, burn rates and coverage, at-risk ones first, and the monthly report. Admins create and edit them here ([SLOs and error budgets](#slos-and-error-budgets)) |
 | **Users** | Who can do what: accounts, temporary passwords, disable and enable, roles. Admin only |
 | **Performance targets** | The deployment's default T, Apdex target and window, and every test's effective values. Admin only |
@@ -34,7 +34,8 @@ The status is written on the tile as well as shown by its colour.
 - **Avg (passed)** is the average duration of the passed runs in those six hours. Failed
   runs are left out because they are usually timeouts, which would inflate it.
 - **A red tile names the step that failed**, the innermost one when steps are nested. It
-  never shows the error text; open the tile for that. *Failed outside a named step* means
+  never shows the error text: open the tile, which lands on the test's **Performance** tab,
+  and switch to **Failures** for that. *Failed outside a named step* means
   the run broke before its first step or in setup.
 - **No runs in the last 6 hours** means exactly that. Check the schedule on **Tests**.
 - **Worst vital** appears on an Up tile whose Apdex score is below its target: the page
@@ -218,9 +219,11 @@ and create it again; SL1 then makes a new device.
 - **Every scheduled attempt counts, planned downtime included.** There are no maintenance
   windows: a target taken down for maintenance while its test keeps running spends budget,
   as SRE practice charges planned downtime.
-- **Failures the monitor itself causes count too, for now.** A run the watchdog kills
-  after five minutes, or one that could not start, spends the service's budget. Runs
-  interrupted by the monitor's own shutdown are not counted.
+- **Failures the monitor itself causes do not count.** A run the browser could not start
+  for, a crash, a run the watchdog killed after five minutes, or one that could not start
+  at all is a [monitor problem](#monitor-problems): it spends no budget and lowers
+  coverage instead, like a skipped tick. Runs interrupted by the monitor's own shutdown
+  are not counted either.
 - **The error budget** is the number of bad runs the objective allows over the **whole
   period**: `(1 − objective)` of the runs the key transactions' schedules expect in it.
   *Budget left* is `1 − bad runs so far ÷ allowed`, per measure, and the SLO shows the
@@ -239,8 +242,8 @@ and create it again; SL1 then makes a new device.
   in the period that actually ran, capped at 100%. It is shown beside every figure and
   flagged below **90%**, so a quiet period is never read as a good one. A stopped
   monitor, a paused key transaction, a tick skipped because the previous run was still
-  going, and an attempt whose credentials could not be fetched from the vault all lower
-  **coverage, not availability**. Pausing a key transaction therefore cannot protect a
+  going, an attempt whose credentials could not be fetched from the vault, and a monitor
+  problem all lower **coverage, not availability**. Pausing a key transaction therefore cannot protect a
   budget quietly: the gap shows in coverage, and in the report. Expected runs come from
   each test's schedule history, so a schedule change (in the UI, or by a re-seed) is
   counted from the moment it was made.
@@ -308,6 +311,49 @@ arrive. A trace is about 0.5–1 MB.
 > with a note saying who can download it.
 
 The link in an SL1 event (`…/latest-failure`) always lands on the test's newest failed run.
+
+### Monitor problems
+
+Some failed runs are the monitor's fault, not the application's. The monitor recognises a
+short, fixed list from the evidence each run already produces, and labels the run
+**Monitor problem** with the reason:
+
+| Reason | What happened | What to check |
+|---|---|---|
+| The browser did not start | Playwright could not launch the browser | The image's browser install; the PID limit |
+| The browser crashed | The browser or a page crashed | Shared memory (`shm_size`) and memory |
+| The browser closed before the first step | The browser went away before the test's first step started | Memory; the container logs |
+| The test runner's worker stopped | Playwright's worker process died | Memory; the PID limit |
+| The monitor ran out of threads | Creating a thread failed (`uv_thread_create`, `pthread_create`) | Raise `pids_limit`, or lower `MAX_CONCURRENT_RUNS` ([Capacity](#capacity)) |
+| Stopped by the watchdog | The run was still going after five minutes. Playwright already fails a hung page at 60 seconds, so the test runner itself was stuck | The container logs |
+| The run could not be started | The scheduler could not start Playwright at all | The container logs |
+
+Anything else stays an application failure, including timeouts, a page that never
+loads and a browser that closes after a step has started. Hiding a real outage costs more
+than a false alarm. The reason is read from the first line of Playwright's error, never from text
+the page showed, so an application that displays "Page crashed" cannot hide its own
+outage.
+
+A monitor problem is still stored and shown: on **Activity**, the test's **Runs** and
+**Failures** tabs, the **Failures** page and the run page, in the accent colour rather
+than failure red. It is kept out of everything that judges the application:
+
+- no Apdex score, and no SLO availability or budget (it lowers coverage instead);
+- SL1 keeps reporting the test's last application result, so no step goes failed and
+  `consecutive_failures` neither counts it nor resets;
+- Overview, the Tests page and their trends keep showing the last application result;
+- no trace is kept for it.
+
+The person who runs the monitor hears about it through tester health instead. A test
+with a monitor problem in the last hour reports **`monitor_failure`** on
+`/api/monitor/status`, with the reason as the detail (`browser_crashed`,
+`out_of_threads`, …). A test that has had nothing but monitor problems long enough to
+fall two intervals behind reports **stale**, with the reason as the detail, and
+`last_run` there is its last application run. SL1 receives the new state with no change,
+but no alert acts on it until the PowerPack adds one. The run is not retried: when the
+cause is overload, a retry adds load at the worst moment.
+
+Runs recorded before this version keep their classification as application failures.
 
 ## Accounts and users
 
@@ -405,7 +451,20 @@ Useful things to search for:
 
 ## Capacity
 
-Each run starts a Chromium. The constraint is total run time against schedule frequency.
+Each run is its own Playwright process and Chromium, and runs of different tests overlap.
+The constraint is how many run at once, times what each costs: about 100 tasks (threads)
+and 450 MB at peak. Playwright's `workers` setting has no effect here, because every run
+holds one test.
+
+The monitor caps how many runs it starts at once. By default the cap comes from the
+container's limits: `(pids_limit − 50) ÷ 100`, or `(memory − 256 MB) ÷ 450 MB`, whichever
+is smaller. The memory is the container's limit, or the host's total memory when the
+container has none. The shipped `pids_limit: 1024` gives 9. Set `MAX_CONCURRENT_RUNS` to choose the number yourself; the monitor warns at start
+if it is more than the limits hold. The per-run figures are estimates from one client
+measurement, so treat the derived number as a starting point.
+
+The **Deployment** page's *Concurrent runs* row shows the cap, where it came from, how many
+runs are going and waiting now, and how many scheduled runs were skipped in the last day.
 
 | Typical test | Duration |
 |---|---|
@@ -426,9 +485,284 @@ at most about 5%, so the figures above stand. The measurement did not cover many
 overlapping at once. A monitor near capacity can still turn capture off with
 `SYNTH_WEB_VITALS=off` ([Web Vitals](#web-vitals)).
 
-At capacity nothing crashes: ticks are skipped while a test's previous run is still going,
-and the tester health channel reports a test that falls two intervals behind as **stale**.
-Treat a stale event as "this monitor is overloaded or stuck", not "the application is down".
+At capacity nothing crashes:
+
+- A scheduled run that comes due while the cap is full waits in a queue, first in, first
+  out. If it cannot start within half its interval (150 s for a five-minute test), it is
+  skipped. It is never started late into its next slot.
+- **Run now**, a draft's test run and a code change's test run are refused while the cap is
+  full, with a message saying so. Try again a minute later.
+- A tick is still skipped while that test's own previous run is going, or while a code
+  change to it is being tested.
+
+Every skipped tick is on record. The **Activity** page lists it as **Skipped**, with why:
+the previous run was still going, a code change was being tested, or the monitor was at
+capacity and how long the run waited. A skip never counts as a run, a failure or an SLO
+availability event, but it does lower SLO coverage, because the test was not measured.
+
+The Deployment page's *Concurrent runs* row reads the last 24 hours from those records, so
+the counts survive a restart. Besides the cap and what is running now, it shows the peak in
+flight and **utilization**: each test's 95th-percentile time holding a place, divided by its
+interval, summed. That is how many runs are going at once on average. A test with fewer
+than five completed scheduled runs is listed as not yet measured. The row warns in two
+steps:
+
+- **Near capacity:** no run was skipped, but runs waited for a place or the peak reached
+  the cap. This is the early warning.
+- **At capacity:** a scheduled run was skipped because no place freed in time.
+
+Tester health names the tests that lost a slot. A test with a run dropped for capacity in
+the last hour reports **`near_capacity`** (detail `skipped_at_capacity`). If it has also
+fallen two intervals behind, it reports **stale** with the same detail instead of
+`overdue`, so the lateness carries its cause. Treat either as "this monitor is
+overloaded", not "the application is down": raise the cap and the limits together, or move
+tests to another monitor. SL1 receives the new state with no change, but no alert acts on
+it until the PowerPack adds one. An overloaded monitor that runs out of threads anyway
+shows it as a [monitor problem](#monitor-problems), not as an application failure.
+
+## Control plane and workers
+
+One monitor runs every test itself. A larger deployment can split the work: a **control
+plane** keeps the web UI, sign-in, test definitions, history and everything SL1 polls, and
+runs no test; **workers** run the tests and send their results to it. SL1 polls only the
+control plane, so its devices, Dynamic Applications and alerts are the same as for a single
+monitor.
+
+### The three roles
+
+One image serves all three. `SYNTH_ROLE` chooses which one a container is:
+
+| `SYNTH_ROLE` | What the container does |
+|---|---|
+| unset, empty or `all-in-one` | The monitor as it has always been: UI, scheduler and tests in one container |
+| `control-plane` | UI, sign-in, definitions, history, the SL1 endpoints and the worker API. It runs no test. The 02:00 cleanup runs here |
+| `worker` | Runs the tests its control plane assigns it. It has no UI and no sign-in, answers only a health check on its port, and never opens the control plane's database |
+
+An unknown role, or a worker missing a required setting, stops the container at start-up
+with every reason listed.
+
+### Enrolling a worker
+
+1. On the control plane's **Deployment** page, an Admin issues a **join token** for the
+   location the worker runs at: a location, and optionally a zone. They become the labels
+   `location=<value>` and `zone=<value>`, which every worker enrolled with the token keeps.
+   The token is shown once. The page also shows the fingerprint of the control plane's
+   certificate, or the `openssl` command for reading it.
+2. Start the worker with these variables, plus the credential variables its tests read
+   (and the `VAULT_*` settings if its tests fetch credentials from CyberArk):
+
+   | Variable | Value |
+   |---|---|
+   | `SYNTH_ROLE` | `worker` |
+   | `SYNTH_CONTROL_PLANE_URL` | The control plane's `https://` address. Plain HTTP is refused |
+   | `SYNTH_JOIN_TOKEN` | The join token |
+   | `SYNTH_CONTROL_PLANE_CA` or `SYNTH_CONTROL_PLANE_FINGERPRINT` | A PEM CA bundle the control plane's certificate chains to, or that certificate's SHA-256 fingerprint. One of them is required; no setting turns the check off |
+
+3. The worker exchanges the token once for a credential of its own, kept as
+   `worker-credential.json` on its volume, and then reports every 15 seconds. It restarts
+   without the token. Every replica of one worker deployment can share a token. Revoking a
+   token stops new enrollments with it and does not affect workers already enrolled.
+
+A worker tells the control plane the **names** of the credential variables it holds, and
+whether it has a vault client, never their values. The Deployment page shows them.
+
+**Where a test runs.** A test is placed on a worker that:
+
+- is at the test's location. That is the test's `location=` label, which an Admin sets on
+  the test's page beside its groups (or on the draft before it goes live), or the
+  **default location** when the test has none. The default location is the first location
+  any worker reports, and it never moves on its own, so a worker at a second location runs
+  only tests labelled for it;
+- is in the test's zone, when the test has a `zone=` label;
+- supplies every credential the test declares that has no stored value. A name fetched
+  from the vault needs a worker with a vault client.
+
+**A test must declare its credentials to be placed**: its variable list, or `[]` when it
+reads none. A test with no declared list is never placed on a control plane. A test no
+worker can run is **unplaceable**: nothing runs it, nothing is recorded as a failure, and
+the Deployment page's *Placement* row lists it with the reason. Tests are spread over the
+eligible workers by how many each holds. A test moves from one connected worker to another
+only after its run in flight has ended and its results are delivered.
+
+### Run now, test runs and change trials
+
+On a control plane these are sent to a worker, which starts them on its next report
+(within 15 seconds). The attempt is on **Activity** from the moment it is sent.
+
+- **Run now** and a code change's test run go to the worker that holds the test, never to
+  another, so they cannot overlap its scheduled run.
+- A draft's test run goes to a worker that the draft's labels and declared credentials
+  make eligible.
+
+When no worker can take it, the request is refused with the reason, for example that the
+worker holding the test is not connected. Nothing is queued: try again once a worker is
+connected. A **disabled test** is held by no worker, so it cannot be Run now on a control
+plane; enable it first. A run that no worker picks up within **30 seconds** is closed with
+that reason and never runs later. A run a worker took and did not report within 10 minutes
+is closed as unreported; if its result arrives later, it replaces that. If the worker
+itself cannot start it, because its own run of the test is in progress or it is at its
+concurrency cap, the attempt is closed with that reason.
+
+A code change whose test run passes goes live, as on a single monitor.
+
+### Failure traces from a worker
+
+A worker keeps its failure traces on its own volume, two per test as described in
+[Failures, screenshots and traces](#failures-screenshots-and-traces). The control plane
+never stores one. **Download trace** asks the worker for it: the page says it is fetching
+the trace, the worker sends it on its next report, and the download then starts. The
+control plane holds it in memory only until it is downloaded, **once**, or for an hour,
+whichever comes first; to get a second copy, ask again. Two other answers end the wait:
+
+- **The worker is offline**: the worker keeping the trace is not connected. Try again
+  when it is.
+- **No longer available**: the worker was revoked, its lease ran out, or it no longer
+  has the file.
+
+### Reading the Deployment page
+
+On a control plane the Deployment page adds a *Workers* row, a *Placement* row (with the
+default location and every unplaceable test) and a **Worker status** table, visible to
+every signed-in user: each worker's name, state, labels, how many tests it holds, how many
+it still holds results for, the credential names it reported (and `vault client`), and its
+last report.
+
+| State | Meaning |
+|---|---|
+| connected | Reported in the last minute |
+| buffering | Connected, and still delivering results it kept while it could not |
+| quiet | No report in the last minute. Its tests stay with it until its lease runs out |
+| lost | Its lease ran out. Its tests move to another worker, or wait for one |
+| never synced | Enrolled, and has not reported yet |
+| departed | Shut down on purpose and released its tests |
+| revoked | Revoked by an Admin |
+
+Admins also see the join-token form, the tokens issued, and the enrolled workers with a
+**Revoke** button.
+
+Tester health (`/api/monitor/status`) has six more details on a control plane. None
+of them carries a worker's name, labels, zone, address or credential names; those appear
+only on the Deployment page.
+
+| Detail | State | Meaning |
+|---|---|---|
+| `unplaceable` | `stale` | No worker can run the test. Reported at once, not after two intervals. The *Placement* row says why |
+| `worker_lost` | `stale` | The test is late because its worker stopped reporting |
+| `awaiting_worker` | `ok` | For 32 minutes after the control plane starts, the test's worker has not reported yet, or is still delivering what it kept. Not late yet |
+| `lease_lapsed` | `monitor_failure`, or `stale` when it is why the test is late | The worker lost contact with the control plane long enough to stop running the test for a while |
+| `buffer_overflow` | `monitor_failure`, or `stale` | The worker dropped results it could not deliver (more than 45 minutes or 1 GB of them), so runs from that stretch are lost |
+| `vault_blocked_on_worker` | `vault_unreachable` | The test's latest attempt ran on a worker that could not get its credentials from the vault. Check that worker's vault client. The vault alert fires on it as before |
+
+The full meanings are in the Monitor Health application's definition,
+[`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml).
+
+### When a worker or the control plane is lost
+
+**A worker stops reporting.** Its tests stay with it for its lease: 30 minutes from its
+last report, plus a 2-minute margin, so **about 32 minutes**. Meanwhile it shows as quiet,
+and a test that falls two intervals behind reads `stale` with `worker_lost`. If the worker
+reports again within the lease, it keeps its tests. Otherwise they move to another
+eligible worker, or wait until there is one. The time from the worker's last report until
+the test is given to another worker is recorded as a **monitor gap**: it is listed on **Activity** and the
+test's **Runs** tab, lowers SLO coverage but never availability, and raises no application
+alert.
+
+**The control plane stops.** SL1's polls fail while it is down, as they would for a single
+monitor. The workers keep running their tests on the assignments they last received and
+keep the results, for up to 30 minutes: a worker stops a minute before its lease runs out
+and records the rest as a gap (`lease_lapsed`). When the control plane is back, the workers
+deliver what they kept, and each run lands in history at the time it ran. For up to 32
+minutes after the control plane starts, a test whose worker has not caught up reads `ok`
+with `awaiting_worker`, never `stale` for that reason. A worker keeps at most 45 minutes or
+1 GB of undelivered results; beyond that it drops the oldest (`buffer_overflow`).
+
+**Retiring a worker: drain it, then revoke it.**
+
+1. Stop the worker gracefully, with a stop timeout long enough for a run to finish, about
+   6 minutes (for example `docker stop -t 360 <worker container>`). It stops scheduling,
+   lets its runs in flight end (at most 5 minutes), delivers its results for up to 30
+   seconds and then tells the control plane it is leaving. Every test it held moves at
+   once, with no gap, and the Deployment page shows it as departed. If it could not deliver
+   everything, it does not announce that it is leaving, and its tests wait out its lease.
+2. Then **Revoke** it on the Deployment page, so its credential can never be used again.
+
+Revoking a worker that is still running refuses its next request, but its tests still
+wait out its lease, and that time is a monitor gap. A worker restarted gracefully for an
+upgrade releases its tests in the same way and is given tests again when it reports.
+
+### Converting an all-in-one monitor
+
+A monitor that runs everything itself can become a control plane. Its database is kept,
+so its URLs, accounts, tests, history and SL1 devices are unchanged.
+
+1. Describe the workers you plan to enroll in a file the container can read, for example
+   `data/plan.json` on the host, which is `/data/plan.json` inside the container. Each
+   worker has the labels its join token will carry, the credential variable names it will
+   hold (names, never values) and whether it will have a vault client:
+
+   ```json
+   [
+     { "name": "london-1", "labels": ["location=London", "zone=a"],
+       "credentials": ["SHOP_USER", "SHOP_PASSWORD"], "vault": false }
+   ]
+   ```
+
+2. Run the pre-flight:
+
+   ```bash
+   docker compose exec monitor node dist/cli/split.js preflight --workers /data/plan.json
+   ```
+
+   It lists, by test or draft, everything that would stop the split working: a test with
+   no declared credentials; a test with no location label when the planned workers are at
+   more than one location; no planned worker at a test's location and zone, or none that
+   supplies its credentials; a spec that cannot be read, or that imports a file beside it
+   other than the monitor's fixtures (a worker receives only the spec file); a code change
+   waiting for its test run; a draft test run in progress. It also notes the specs read
+   from the host's `tests/` folder, which are sent to workers as code from then on.
+   Without `--workers`, it lists the credential names each test needs a worker to supply.
+   It exits 1 while anything blocks.
+3. Fix what it lists, and run it again until nothing blocks.
+4. Convert:
+
+   ```bash
+   docker compose exec monitor node dist/cli/split.js convert --workers /data/plan.json
+   ```
+
+   It runs the pre-flight again and refuses if anything blocks. Otherwise it backs up the
+   database beside it, as `backup-before-split-<time>.db`, and prints the remaining steps.
+   **It changes no row.**
+5. Set `SYNTH_ROLE=control-plane` in `.env` and recreate the monitor
+   (`docker compose up -d --force-recreate monitor nginx`). Every test reads unplaceable
+   until a worker can run it.
+6. On the Deployment page, issue a join token for each location (and zone) you planned.
+7. Start the workers ([Enrolling a worker](#enrolling-a-worker)).
+8. Check the Deployment page: every worker connected, and no unplaceable test left.
+
+On the Podman bundle, use `podman compose -f docker-compose.yml -f
+docker-compose.prebuilt.yml exec monitor node dist/cli/split.js …`. Like the account
+command, it refuses to run as root and refuses a database from a different build than its
+own.
+
+**To roll back**, stop the workers and the monitor, put the backup back as
+`data/synth-monitor.db`, remove `SYNTH_ROLE` (or leave it unset) and start the monitor. It
+runs every test itself again. Runs recorded since the conversion are not in the backup.
+
+Before you start, an all-in-one monitor's Deployment page has a **Ready for workers** row.
+It says whether anything stored in the database would block the split. It does not read the
+spec files or know your planned workers, so run the pre-flight as well.
+
+### Packaging a split deployment
+
+- **Control plane:** one replica only (on Kubernetes or OpenShift, the Recreate
+  strategy), with its database on block storage, not NFS, and backed up with SQLite's
+  `VACUUM INTO` or the online backup in [Retention and storage](#retention-and-storage).
+- **Workers:** one volume each (a StatefulSet on Kubernetes or OpenShift), holding the
+  worker's credential, its state and the results it has not yet delivered. Give each a
+  termination grace period of about 6 minutes, so a run in flight can finish and its
+  results be delivered before the worker leaves.
+- **Every container:** shared memory for Chromium, and the PID and memory limits the
+  concurrency cap is derived from ([Capacity](#capacity)).
 
 ## Retention and storage
 
@@ -483,6 +817,30 @@ scheduler, and the setup code lives in one process's memory.
 4. Read the release notes for anything SL1-side. Payload changes so far have been additive,
    so existing Dynamic Applications keep collecting.
 
+**Concurrency cap (from the release that adds `MAX_CONCURRENT_RUNS`).** The monitor now
+limits how many runs it starts at once and derives the limit from the container's
+`pids_limit` ([Capacity](#capacity)). A deployment whose own compose file sets a lower
+`pids_limit` gets a lower cap: 400 gives 3, which skips runs on a monitor whose tests
+overlap more than that. Before upgrading, raise `pids_limit` (1024 gives 9, about 100 tasks
+per run) or set `MAX_CONCURRENT_RUNS`, and check the Deployment page's *Concurrent runs*
+row afterwards. The watchdog also stops any run that passes five minutes within a minute,
+whatever its schedule, where before a run on a long schedule went on until its next tick.
+
+**Skipped ticks (schema 23).** From this release every scheduled tick that starts no run is
+recorded. If you roll back to an earlier image, those rows stay in the scheduler log and
+that image's Activity page shows them as **Error** until the log's 90-day retention removes
+them. They are not counted as failures. A script reading `/api/logs` sees a new status,
+`skipped`, which is not a failure.
+
+**Control plane and workers (schema 25 to 28).** The release that adds workers brings
+schema 25 (the outbox and run identity), 26 (roles, workers and placement) and 27 (a worker
+that leaves on purpose); v0.25.1 adds 28 (a worker confirms each on-demand run it was sent). An all-in-one monitor upgrades in place and behaves as before:
+with `SYNTH_ROLE` unset it runs every test itself, and the worker and placement tables stay
+empty. A worker keeps its own state in `worker/state.db` on its volume, at version 3,
+separate from any monitor database. Upgrade a control plane before its workers: it accepts
+its own worker protocol version and the one before it. To split a monitor after upgrading, see
+[Converting an all-in-one monitor](#converting-an-all-in-one-monitor).
+
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops
 reaching SL1.
@@ -500,6 +858,21 @@ the SLO tables and the availability counts, and SLO devices in SL1 collect nothi
 it runs, no availability is counted (the upgrade's fill from the hourly counts runs only
 once), and a re-seed that changes a schedule is not recorded. After upgrading again, the
 SLOs show the rolled-back time as lost coverage.
+
+**Rolling back below schema 25** (the release that added the outbox): the older build
+ignores the run-identity columns and the record of what was stored, and its reporter writes
+results straight to the database again, so nothing is lost while it runs. It never reads
+`data/outbox/`. Delete that folder by hand: a run still waiting in it is never stored, and a
+failure trace waiting there is an unredacted file nothing will clean up.
+
+**Rolling back below schema 26** (the release that added roles): the older build ignores
+the worker and placement tables and the labels on tests, which hold nothing unless the
+monitor was started as a control plane, and it ignores `SYNTH_ROLE`: it always starts as a
+complete monitor that runs every enabled test. Do not roll back a container that was
+started with `SYNTH_ROLE=control-plane` unless you want it to start running tests. A
+container started with `SYNTH_ROLE=worker` and rolled back starts as an empty monitor of
+its own: it runs nothing for the control plane, and the results it had not yet delivered
+stay in its `outbox/` folder, never sent.
 
 Monitoring stops only for the few seconds the container takes to restart. SL1 sees at most
 one missed poll. To confirm SL1 is collecting again, check that

@@ -194,6 +194,17 @@ low_code:
 #   vault_unreachable    Credentials could not be retrieved, so the target was
 #                        NEVER EXERCISED. Not a target failure. No run row exists.
 #   vault_cert_expiring  The CyberArk client certificate is valid but close to expiry.
+#   near_capacity        A scheduled run was dropped in the last hour because the
+#                        monitor was at its concurrency cap. A monitor problem, not
+#                        the application's. No alert below acts on it yet; it flows
+#                        through with no SL1-side change, as the vault states did.
+#   monitor_failure      A run failed in the last hour because the monitor broke, not
+#                        the application: the detail says how. The run is kept out of
+#                        the application's results, Apdex and SLOs. On a control plane,
+#                        also a stretch in the last hour when the test's worker let its
+#                        lease lapse or dropped results (lease_lapsed, buffer_overflow).
+#                        No alert below acts on it yet; it flows through with no
+#                        SL1-side change.
 #
 # The two vault states are inert until the CyberArk work is deployed. They
 # appear here now so that importing this DA once is enough — when retrieval
@@ -211,6 +222,56 @@ low_code:
 #   overdue              stale                Past its expected next run by a margin.
 #   vault_fetch_failed   vault_unreachable    The fetch failed; see the container logs.
 #   cert_expires_soon    vault_cert_expiring  Renew the client certificate.
+#   skipped_at_capacity  near_capacity        Raise MAX_CONCURRENT_RUNS with pids_limit, or
+#                        or stale             move tests to another monitor. With stale, it is
+#                                             why the test is late.
+#   browser_launch_failed  monitor_failure    The browser did not start. Check the image's
+#                          or stale           browser install and the container's PID limit.
+#   browser_crashed        monitor_failure    The browser or a page crashed; often too little
+#                          or stale           shared memory (shm_size) or memory.
+#   browser_closed_early   monitor_failure    The browser closed before the first step ran.
+#                          or stale
+#   worker_died            monitor_failure    Playwright's worker process stopped; often memory
+#                          or stale           or the PID limit.
+#   out_of_threads         monitor_failure    The container ran out of threads: raise pids_limit
+#                          or stale           or lower MAX_CONCURRENT_RUNS.
+#   watchdog_killed        monitor_failure    The run was still going after 5 minutes and was
+#                          or stale           stopped; the test runner itself was stuck.
+#   spawn_failed           monitor_failure    The run could not be started at all; see the
+#                          or stale           container logs.
+#                        With stale, any of these is why the test is late.
+#   awaiting_worker      ok                   A control plane only: for one lease (32 minutes) after
+#                                             it starts, the test's worker has not synced yet, or is
+#                                             still delivering the runs it kept while the control
+#                                             plane was down. Not late yet: its runs are on their way.
+#                                             Without it, the first poll after an outage would read
+#                                             every test stale. No alert acts on it.
+#   worker_lost          stale                A control plane only: the test is late because its
+#                                             worker stopped reporting. A monitor problem for whoever
+#                                             runs the workers; after the lease runs out the control
+#                                             plane moves the test to another worker.
+#   unplaceable          stale                A control plane only: no worker is eligible to run the
+#                                             test (none at its location, or none can supply a
+#                                             credential it declares), so nothing runs it. Reported at
+#                                             once, not after two intervals: it is certain. The
+#                                             Deployment page names the reason. A manual-only test keeps
+#                                             manual_only.
+#   lease_lapsed         monitor_failure      A control plane only: the test's worker lost contact with
+#                        or stale             the control plane, its lease lapsed and it stopped running
+#                                             the test for a while. monitor_failure for an hour after the
+#                                             stretch ended; with stale, it is why the test is late.
+#   buffer_overflow      monitor_failure      A control plane only: the test's worker dropped results from
+#                        or stale             its buffer (45 minutes or 1 GB while it could not deliver),
+#                                             so runs from that stretch are lost. Timed as lease_lapsed,
+#                                             from the end of the dropped stretch.
+#   vault_blocked_on_worker  vault_unreachable  A control plane only: the test's latest attempt ran on a
+#                                             worker that could not retrieve its credentials from the
+#                                             vault. Check that worker's vault client. The existing vault
+#                                             alert fires on it unchanged; an all-in-one monitor reports
+#                                             vault_fetch_failed as before.
+#
+# None of these carries a worker's name, label, network zone, address or
+# credential name: those appear only on the signed-in Deployment page.
 #
 # Detail is a FIXED vocabulary, never free text, and deliberately so: this
 # endpoint is auth-exempt because SL1 must poll it without credentials, so

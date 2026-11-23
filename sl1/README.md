@@ -7,11 +7,11 @@ monitor host.
 
 | | |
 |---|---|
-| File | `Synthetic_Monitor_Version-0_9.em7pp` |
-| Version | **0.9** (build revision 17) |
+| File | `Synthetic_Monitor_Version-0_9_1.em7pp` |
+| Version | **0.9.1** (build revision 3) |
 | Where | Attached to the release this bundle came from |
 | Checksum | In that release's `SHA256SUMS.txt`, with the other release files |
-| SL1 | 12.5 or later (built and proven on 12.5.5) |
+| SL1 | 12.3 or later (built and proven on 12.3.1; the same content as 0.9 was proven on 12.5.5) |
 | Licence | **Administrative**, embedded: installed content is editable and exportable |
 | Execution environment | Low-code Tools v104, carried inside the file |
 
@@ -52,7 +52,8 @@ the manual sets those up.
 
 | Version | Status |
 |---|---|
-| 0.9 | **Current.** Adds SLO devices: *Synth Monitor: SLO Discovery*, *Synth Monitor: SLO*, the *Synthetic Monitor \| SLO* class, and the *burning fast* (Major) and *budget exhausted* (Critical) events with their clears. Needs monitor v0.24.0 or later for SLOs. Proven by delete-and-reinstall from the exported file |
+| 0.9.1 | **Current.** The same content as 0.9, built on SL1 12.3.1 so that it installs on 12.3 and 12.4 (0.9 needs 12.5). The four SLO event policies' descriptions now describe the SLO events; 0.9 carried the Transactions text there. Proven by delete-and-reinstall on 12.3.1 |
+| 0.9 | Previous. Adds SLO devices: *Synth Monitor: SLO Discovery*, *Synth Monitor: SLO*, the *Synthetic Monitor \| SLO* class, and the *burning fast* (Major) and *budget exhausted* (Critical) events with their clears. Needs monitor v0.24.0 or later for SLOs. Proven by delete-and-reinstall from the exported file |
 | 0.8 | Not released on its own; included in 0.9. Adds discovery and the *Synthetic Monitor* card |
 | 0.7 | Not released on its own; included in 0.9. Adds *Synth Monitor: Transactions* (transaction failed, Apdex below target and page vitals poor alerts, with the *Runs below target (K)* threshold) |
 | 0.6 | Previous. Adds the slow-step Minor alert. Proven by delete-and-reinstall from the exported file |

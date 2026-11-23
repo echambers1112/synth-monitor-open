@@ -16,9 +16,13 @@ services:
     # node as PID 1 doesn't reap orphaned Chromium processes — after enough
     # runs the leaked headless_shell zombies exhaust the cgroup task count and
     # every new Playwright worker SIGABRTs (uv_thread_create fails).
-    # init:true runs tini as PID 1 to reap them; pids_limit is a backstop.
+    # init:true runs tini as PID 1 to reap them.
     init: true
-    pids_limit: 400
+    # A concurrent run costs about 100 tasks (runner, worker, Chromium), and the
+    # monitor derives its default concurrency cap from this limit:
+    # (pids_limit - 50) / 100, so 1024 lets about 9 runs go at once. Raise it,
+    # or set MAX_CONCURRENT_RUNS, for a monitor with many overlapping tests.
+    pids_limit: 1024
     env_file: .env
     expose:
       - "8000"

@@ -98,7 +98,7 @@ cd synth-monitor
 
 **Check:** `podman images | grep scilo-synth-monitor` lists two images, `-monitor` and
 `-nginx`. Every command from here on runs inside the `synth-monitor` folder.
-`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.24.1`; you will
+`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.25.2`; you will
 compare it with the running monitor in step 5.
 
 With Docker instead of Podman, write `docker` wherever this chapter says `podman`.
@@ -209,7 +209,7 @@ above again from the `synth-monitor` folder.
 to its log. Read it:
 
 ```bash
-podman logs $(podman ps --format '{{.Names}}' | grep monitor) 2>&1 | grep -A4 'SETUP REQUIRED'
+podman logs $(podman ps --format '{{.Names}}' | grep monitor) 2>&1 | grep -A5 'SETUP REQUIRED'
 ```
 
 The last line it prints is the code, in groups of letters and digits.

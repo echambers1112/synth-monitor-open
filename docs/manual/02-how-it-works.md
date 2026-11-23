@@ -11,14 +11,19 @@ flowchart TB
     S[Scheduler<br/>node-cron, one job per test]
     P[Playwright runner<br/>one process per run · headless Chromium]
     R[SQLite reporter<br/>runs · steps · errors · HTTP errors]
+    O[(Outbox)]
+    I[Ingest]
     DB[(SQLite database)]
     F[(screenshots · traces)]
     API[HTTP API<br/>Fastify]
     UI[Web UI<br/>server-rendered]
     S -- "spawns, with only the<br/>test's own credentials" --> P
     P -- "step results" --> R
-    R --> DB
-    R --> F
+    R -- "one record per run" --> O
+    S -- "one bundle per attempt,<br/>when the run ends" --> O
+    O --> I
+    I --> DB
+    I --> F
     DB --> API
     DB --> UI
   end
@@ -32,8 +37,9 @@ flowchart TB
 |---|---|
 | **Scheduler** | Holds one cron job per enabled test. It re-reads the test definitions every 60 seconds, so schedule changes need no restart. It runs the daily 2 AM retention cleanup |
 | **Playwright runner** | Each run is a separate `playwright test` process with its own working directory, its own environment, and a headless Chromium |
-| **SQLite reporter** | A custom Playwright reporter. It records the run, every named step (with nesting), the bounded error text, failed HTTP requests seen by the page, the failure screenshot and the failure trace. It strips colour codes and redacts the test's own secrets before anything is written |
-| **Database** | A single SQLite file on the mounted `/data` volume. Screenshots and traces sit beside it, so everything survives container replacement |
+| **SQLite reporter** | A custom Playwright reporter. It records the run, every named step (with nesting), the bounded error text, failed HTTP requests seen by the page, the failure screenshot and the failure trace. It strips colour codes and redacts the test's own secrets before anything is written. It never opens the database: it writes one record to the outbox |
+| **Outbox and ingest** | The outbox is a small SQLite file in `outbox/` beside the database. When a run ends, the scheduler adds how the attempt ended and hands the bundle to ingest, the only part that writes run history. Ingest stores a bundle once, however often it is delivered, and a bundle it cannot store yet waits in the outbox for the next minute's pass |
+| **Database** | A single SQLite file on the mounted `/data` volume. Screenshots, traces and the outbox sit beside it, so everything survives container replacement |
 | **HTTP API** | Serves SL1 (no sign-in needed on the SL1 paths) and the web UI's data. Full reference: [`api.md`](../api.md) |
 | **Web UI** | For people: what is failing, history, evidence, schedules. See [Chapter 6](06-operating.md) |
 | **nginx** | Terminates HTTPS on 443 and forwards to the monitor on the internal network. The monitor's own port 8000 is not published |
@@ -162,7 +168,7 @@ Two different things can go wrong, and they belong to different people:
 | | Target failure | Tester failure |
 |---|---|---|
 | **Means** | The application did not behave | The monitor could not test the application |
-| **Example** | Login page returns an error | The scheduler stalled; the vault refused the monitor's credentials |
+| **Example** | Login page returns an error | The scheduler stalled; the vault refused the monitor's credentials; the browser crashed |
 | **Owner** | The application team | Whoever runs the monitor |
 | **Seen in SL1 on** | The test's device, or the group's (Steps DA) | The monitor's root device, or the *Synthetic Tester* (Monitor Health DA) |
 | **Events** | "Synthetic step failed: …" | "Synthetic tester: … is stale" / "… could not retrieve its credentials" |
@@ -178,6 +184,11 @@ is one of:
 | `stale` | Overdue: it has missed **two of its own intervals**, so a 5-minute test is stale after about 10 minutes and a 12-hour test after about a day |
 | `vault_unreachable` | Its credentials could not be retrieved, so it was not run |
 | `vault_cert_expiring` | The CyberArk client certificate is close to expiry |
+| `near_capacity` | A scheduled run was skipped in the last hour because the monitor was at its concurrency cap |
+| `monitor_failure` | A run failed in the last hour because the monitor broke, not the application (the browser did not start or crashed, threads ran out, the watchdog stopped it…). The detail names which. The run is kept out of the application's results ([Monitor problems](06-operating.md#monitor-problems)) |
+
+A stale test names its cause in the detail when it has one: a capacity skip, or a monitor
+problem, since its last application run.
 
 Tests that cannot be late (manual-only, disabled, never run) report `ok`, so the channel
 does not cry wolf.
