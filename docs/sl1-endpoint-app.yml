@@ -1,0 +1,332 @@
+# SL1 Dynamic Application: "Synth Monitor: Endpoint" (Snippet Performance)
+#
+# The readable source of truth for the endpoint Dynamic Application, shipped
+# in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1. This file exists
+# so the definition can be reviewed and diffed, and rebuilt if needed. tests/unit/sl1-endpoint-apps.test.ts
+# holds it to the payload and replays its alert formulas.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# BUILT IN SL1 as PowerPack v0.10, on SL1 12.3.1, with
+# sl1-endpoint-discovery-app.yml.
+# Every endpoint alert raised and cleared on 12.3 and 12.5.5, on payloads
+# made by the monitor's own routes, and the delete-and-reinstall proof was
+# repeated from the exported file on 12.3. The lab
+# record is kept with the deployment that built it, not in this repository.
+#
+# The PowerPack must install on SL1 12.3 as well as 12.5 (R22), so it is
+# built on 12.3, as v0.9.1 was: a PowerPack exported from 12.5 refuses to
+# install on 12.3 or 12.4. Every alert below is to be raised and cleared on
+# both versions in the lab proof.
+#
+# ─── What it answers ────────────────────────────────────────────
+#
+# Will this endpoint's certificate expire before someone renews it, is the
+# certificate wrong in some other way, does its name still resolve and how
+# fast, and is the monitor still checking it at all. The monitor checks each
+# endpoint on its own schedule, beside the test runs, and computes every
+# figure; SL1 thresholds them and raises the events. None of this fails a
+# test, and nothing here changes the Steps, Transactions, Monitor Health,
+# Discovery or SLO apps, which keep collecting exactly as before.
+#
+# The monitor does no event correlation: an endpoint event and a test event
+# about the same outage are both raised, and Skylar Advisor relates them.
+#
+# It carries all its alerts itself because an SL1 alert formula can reference
+# only its own application's objects.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Endpoint
+#   Type:                   Snippet Performance [14]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Align to:               every "Synthetic Monitor | Endpoint" device,
+#                           through the Component tab of
+#                           sl1-endpoint-discovery-app.yml, with the same
+#                           Basic/Snippet credential as the other apps. The
+#                           credential supplies host and port; the objects
+#                           below request only the path.
+#
+# ─── Collection objects ─────────────────────────────────────────
+#
+#   Object                    Class                        Group  _value field
+#   Days Remaining            Performance Gauge [4]        1      days_remaining
+#   Lifetime Left (%)         Performance Gauge [4]        1      lifetime_left_percent
+#   Days Since Change         Performance Gauge [4]        1      days_since_cert_change
+#   Lookup Time (ms)          Performance Gauge [4]        1      dns_lookup_ms
+#   Minutes Since Check       Performance Gauge [4]        1      minutes_since_check
+#   Check Interval (min)      Performance Gauge [4]        1      interval_minutes
+#   Tests Using               Performance Gauge [4]        1      tests_using
+#   Ignores HTTPS Errors      Performance Gauge [4]        1      ignores_https_errors
+#   Certificate State         Label (Always Polled) [104]  2      cert_state
+#   Certificate Detail        Label (Always Polled) [104]  3      cert_detail
+#   Expiring Certificate      Label (Always Polled) [104]  4      cert_expiring
+#   Issuer                    Label (Always Polled) [104]  5      cert_issuer
+#   Fingerprint               Label (Always Polled) [104]  6      cert_fingerprint
+#   DNS State                 Label (Always Polled) [104]  7      dns_state
+#
+# The endpoint's SL1 name is the index, not an object: on this device it is
+# also the device's own name. The device asks for its own endpoint only, so
+# every poll returns one row (or none, for a retired endpoint).
+#
+# Days Remaining:
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/endpoints/latest?endpoint=${silo_comp_name}"
+        verify: false
+    - json
+    - jmespath:
+        value: "endpoints[].{_index: endpoint_key, _value: days_remaining}"
+        index: true
+
+# The other thirteen use the same snippet, changing only the jmespath `value:`.
+#
+# NO VALUE IS EVER EMPTY OR NULL, including before the first check, so no
+# object filters its rows. Before a first check the route sends a state of
+# `not_checked`, -1 for every number with no value yet, and `none` for every
+# string with none; Minutes Since Check then counts from when the endpoint was
+# created. A -1 is never read without its state: every expiry and lifetime
+# formula below fires only when Certificate State is not `not_checked` and the
+# figure is 0 or more.
+#
+#   Lifetime Left (%) (of the certificate that expires first, rounded)
+#     value: "endpoints[].{_index: endpoint_key, _value: lifetime_left_percent}"
+#
+#   Days Since Change (since the leaf's fingerprint last changed; 0 just after a renewal)
+#     value: "endpoints[].{_index: endpoint_key, _value: days_since_cert_change}"
+#
+#   Lookup Time (ms) (the main lookup's time, until it answered, failed or was abandoned)
+#     value: "endpoints[].{_index: endpoint_key, _value: dns_lookup_ms}"
+#
+#   Minutes Since Check (from the location checked longest ago)
+#     value: "endpoints[].{_index: endpoint_key, _value: minutes_since_check}"
+#
+#   Check Interval (min) (so SL1 can count missed intervals)
+#     value: "endpoints[].{_index: endpoint_key, _value: interval_minutes}"
+#
+#   Tests Using (distinct tests that reached it in the last 7 days; never their names)
+#     value: "endpoints[].{_index: endpoint_key, _value: tests_using}"
+#
+#   Ignores HTTPS Errors (1 when one of those tests ignores HTTPS errors there, else 0)
+#     value: "endpoints[].{_index: endpoint_key, _value: ignores_https_errors}"
+#
+#   Certificate State (ok, accepted, expired, not_yet_valid, chain_expired,
+#   chain_incomplete, hostname_mismatch, self_signed, untrusted,
+#   handshake_failed, or not_checked)
+#     value: "endpoints[].{_index: endpoint_key, _value: cert_state}"
+#
+#   Certificate Detail (why a handshake failed: connect_refused, connect_timeout,
+#   no_starttls or tls_error; `none` for any other state)
+#     value: "endpoints[].{_index: endpoint_key, _value: cert_detail}"
+#
+#   Expiring Certificate (leaf, intermediate, or none)
+#     value: "endpoints[].{_index: endpoint_key, _value: cert_expiring}"
+#
+#   Issuer (the leaf's issuer; can name an internal CA)
+#     value: "endpoints[].{_index: endpoint_key, _value: cert_issuer}"
+#
+#   Fingerprint (the leaf's SHA-256, 64 hex digits)
+#     value: "endpoints[].{_index: endpoint_key, _value: cert_fingerprint}"
+#
+#   DNS State (ok, resolver_fault, nxdomain, no_answer, servfail, timeout,
+#   not_applicable for an IP address, or not_checked)
+#     value: "endpoints[].{_index: endpoint_key, _value: dns_state}"
+#
+# Days Remaining and Lifetime Left are of the certificate in the served chain
+# that expires FIRST, which Expiring Certificate names: a leaf valid for 60
+# days under an intermediate that expires in 10 reads 10 days, intermediate.
+# Both go below 0 once that certificate has expired; Certificate State is then
+# `expired` or `chain_expired`. In split mode an endpoint reached from several
+# locations is still one device: its certificate fields come from the location
+# whose certificate is worst, its DNS fields from the location whose DNS is
+# worst, and Minutes Since Check from the location checked longest ago.
+#
+# A resolved address, a CNAME, a test name, a location, a worker and a
+# resolver are NEVER sent; the route is auth-exempt and carries the endpoint's
+# name and these figures only.
+#
+# Labels and legends (SL1 12.5): a Label shares a group with the object it
+# labels or with nothing, so each Label sits alone in its own group and none
+# becomes the gauges' chart legend.
+#
+# ─── Presentations ──────────────────────────────────────────────
+#
+#   Days Remaining · Lifetime Left (%) · Lookup Time (ms) · Minutes Since
+#   Check, each its own presentation. The other gauges are collected but not
+#   charted.
+#
+# ─── Thresholds ─────────────────────────────────────────────────
+#
+#   Minor expiry days          Integer, range 1–365, default 30, override Enabled
+#   Minor lifetime percent     Integer, range 1–100, default 33, override Enabled
+#   Major expiry days          Integer, range 1–365, default 14, override Enabled
+#   Major lifetime percent     Integer, range 1–100, default 20, override Enabled
+#   Critical expiry days       Integer, range 1–365, default 7, override Enabled
+#   Slow lookup ms             Integer, range 1–60000, default 500, override Enabled
+#   Missed intervals           Integer, range 1–100, default 3, override Enabled
+#
+# All are SL1 thresholds, not monitor settings, so one application serves
+# every endpoint and a deployment tunes them per device (System › Device ›
+# Thresholds). The monitor computes the figures; SL1 decides when they are
+# worth an event. The monitor's own pages sort endpoints by the same defaults
+# (src/endpoints/sl1-shape.ts), so change both together if a default changes.
+#
+# Expiry asks for days AND lifetime, so one rule fits a 90-day certificate and
+# a 5-year one: a 47-day certificate on its 17th day (30 days, 64% left) and a
+# 5-year intermediate with 400 days left raise nothing, while a 90-day leaf
+# with 25 days and 28% left raises the Minor. Critical asks for days only:
+# whatever its lifetime, a certificate a week from expiry needs renewing now.
+#
+# ─── Alerts ─────────────────────────────────────────────────────
+#
+# String placeholders are QUOTED: SL1 substitutes a Label value unquoted, so
+# `o_<cert_state> == 'ok'` becomes `ok == 'ok'`, a NameError that silently
+# never fires (verified on 12.5.5 for Monitor Health). Numbers are not.
+#
+#   Synth endpoint: certificate expiring (Minor)      Maintain State: Yes
+#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<minor expiry days> and o_<lifetime_left_percent> <= t_<minor lifetime percent> and (o_<days_remaining> > t_<major expiry days> or o_<lifetime_left_percent> > t_<major lifetime percent>) and o_<days_remaining> > t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 30 days - see Endpoints on the monitor
+#
+#   Synth endpoint: certificate expiring (Major)      Maintain State: Yes
+#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<major expiry days> and o_<lifetime_left_percent> <= t_<major lifetime percent> and o_<days_remaining> > t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 14 days - see Endpoints on the monitor
+#
+#   Synth endpoint: certificate expiring (Critical)   Maintain State: Yes
+#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<days_remaining> <= t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 7 days - see Endpoints on the monitor
+#
+#   Synth endpoint: certificate expiry back to normal  Maintain State: No
+#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> > t_<critical expiry days> and (o_<days_remaining> > t_<minor expiry days> or o_<lifetime_left_percent> > t_<minor lifetime percent>) and (active(a_<certificate expiring (Minor)>) or active(a_<certificate expiring (Major)>) or active(a_<certificate expiring (Critical)>))
+#     Message:  Synthetic endpoint certificate is no longer near expiry - see Endpoints on the monitor
+#
+#   Synth endpoint: certificate problem               Maintain State: Yes
+#     Formula:  'o_<cert_state>' != 'ok' and 'o_<cert_state>' != 'accepted' and 'o_<cert_state>' != 'not_checked'
+#     Message:  Synthetic endpoint certificate failed its check - see Endpoints on the monitor
+#
+#   Synth endpoint: certificate problem cleared       Maintain State: No
+#     Formula:  ('o_<cert_state>' == 'ok' or 'o_<cert_state>' == 'accepted') and active(a_<certificate problem>)
+#     Message:  Synthetic endpoint certificate passes its check again - see Endpoints on the monitor
+#
+#   Synth endpoint: name not found                    Maintain State: Yes
+#     Formula:  'o_<dns_state>' == 'nxdomain' or 'o_<dns_state>' == 'no_answer'
+#     Message:  Synthetic endpoint name does not resolve - see Endpoints on the monitor
+#
+#   Synth endpoint: name found again                  Maintain State: No
+#     Formula:  ('o_<dns_state>' == 'ok' or 'o_<dns_state>' == 'resolver_fault' or 'o_<dns_state>' == 'not_applicable') and active(a_<name not found>)
+#     Message:  Synthetic endpoint name resolves again - see Endpoints on the monitor
+#
+#   Synth endpoint: DNS lookup failing                Maintain State: Yes
+#     Formula:  'o_<dns_state>' == 'resolver_fault' or 'o_<dns_state>' == 'servfail' or 'o_<dns_state>' == 'timeout'
+#     Message:  Synthetic endpoint DNS lookup is failing - see Endpoints on the monitor
+#
+#   Synth endpoint: DNS lookup recovered              Maintain State: No
+#     Formula:  ('o_<dns_state>' == 'ok' or 'o_<dns_state>' == 'not_applicable') and active(a_<DNS lookup failing>)
+#     Message:  Synthetic endpoint DNS lookup answers again - see Endpoints on the monitor
+#
+#   Synth endpoint: DNS lookup slow                   Maintain State: Yes
+#     Formula:  'o_<dns_state>' == 'ok' and o_<dns_lookup_ms> >= t_<slow lookup ms>
+#     Message:  Synthetic endpoint DNS lookup is slow - see Endpoints on the monitor
+#
+#   Synth endpoint: DNS lookup fast again             Maintain State: No
+#     Formula:  ('o_<dns_state>' != 'ok' or o_<dns_lookup_ms> < t_<slow lookup ms>) and active(a_<DNS lookup slow>)
+#     Message:  Synthetic endpoint DNS lookup is fast again - see Endpoints on the monitor
+#
+#   Synth endpoint: not being checked                 Maintain State: Yes
+#     Formula:  o_<minutes_since_check> > t_<missed intervals> * o_<interval_minutes>
+#     Message:  Synthetic endpoint is not being checked - see Endpoints on the monitor
+#
+#   Synth endpoint: being checked again               Maintain State: No
+#     Formula:  o_<minutes_since_check> <= t_<missed intervals> * o_<interval_minutes> and active(a_<not being checked>)
+#     Message:  Synthetic endpoint is being checked again - see Endpoints on the monitor
+#
+# Every formula references only objects this application collects.
+#
+# Certificate expiry. The three bands are exclusive, so a certificate is in
+# at most one: Minor at Minor expiry days or fewer AND Minor lifetime percent
+# or less, unless it is in a higher band; Major at Major expiry days AND Major
+# lifetime percent; Critical at Critical expiry days, whatever the lifetime.
+# Every expiry formula holds only while Certificate State is not `not_checked`
+# and its figures are 0 or more, so the -1 the route sends before a first
+# check never fires one, and nor does an endpoint whose name has never
+# resolved (no certificate has been read, so its state is `not_checked`).
+# A certificate that has already expired has negative figures and falls out
+# of the bands: "certificate problem" (state `expired` or `chain_expired`)
+# carries it.
+#
+# A renewal clears the expiry events. The renewed certificate has its whole
+# lifetime left (Days Since Change reads 0), so it is outside every band, and
+# "back to normal" fires and auto-clears whichever band was raised. It keys on
+# the figures, not on Days Since Change, for two reasons: a renewed leaf under
+# an intermediate that still expires first leaves Days Remaining unchanged,
+# and that event must stay; and a first check also reads 0, so a certificate
+# found already near expiry must still raise.
+#
+# Certificate problem is Critical for any state other than ok, accepted or
+# not_checked: expired, not yet valid, an incomplete or expired chain, a
+# hostname mismatch, an untrusted or self-signed certificate an Admin has not
+# accepted, or a handshake that failed. It sits beside an expiry band rather
+# than replacing it. AE7: when a name stops resolving the last certificate
+# read is kept, so its state is not turned into handshake_failed.
+#
+# DNS. Critical when the name does not exist or has no records (nxdomain,
+# no_answer). Major when the main lookup failed (resolver_fault: a backup
+# resolver answered, so the resolver, not the name, is the fault; servfail
+# or timeout: none answered). Minor when an answered lookup took Slow lookup
+# ms or more; a failed lookup is often slow too, and its failure event stands
+# alone. "Name found again" needs the name to resolve (through a backup
+# counts), so a name that moves from nxdomain to timeout keeps its Critical
+# beside the new Major until it answers.
+#
+# Not being checked. Major when Minutes Since Check is more than Missed
+# intervals times Check Interval (min): with a 60-minute interval, 50 minutes
+# is quiet, 180 is on the edge of the third interval and quiet, 190 raises.
+# It compares against the interval object, so every endpoint's own interval
+# applies. In split mode this is the event a stopped worker raises, and the
+# endpoint's other figures stay those of its last check rather than reading
+# as freshly ok.
+#
+# ─── Messages and links ─────────────────────────────────────────
+#
+# The messages carry no %L and no figure, count, state or time. Each endpoint
+# is its own device, named exactly its SL1 name, so the event's device names
+# it; its state and figures are on that device's collection, and its page on
+# the monitor's Endpoints page shows which location and resolver saw what.
+# The figures in the expiry messages are the defaults: a deployment that
+# changes the thresholds edits those messages too.
+#
+# The messages are literal and byte-stable across polls, so a still-open
+# condition matches its open event instead of opening a new one, which is
+# what lets the Healthy policies auto-clear.
+#
+# ─── Event policies ─────────────────────────────────────────────
+#
+#   Synth endpoint: certificate expiring (Minor)       Minor     message %M   expiry 30 min
+#   Synth endpoint: certificate expiring (Major)       Major     message %M   expiry 30 min   auto-clears "certificate expiring (Minor)"
+#   Synth endpoint: certificate expiring (Critical)    Critical  message %M   expiry 30 min   auto-clears "certificate expiring (Minor)", "certificate expiring (Major)"
+#   Synth endpoint: certificate expiry back to normal  Healthy   message %M   auto-clears all three "certificate expiring" events
+#   Synth endpoint: certificate problem                Critical  message %M   expiry 30 min
+#   Synth endpoint: certificate problem cleared        Healthy   message %M   auto-clears "certificate problem"
+#   Synth endpoint: name not found                     Critical  message %M   expiry 30 min
+#   Synth endpoint: name found again                   Healthy   message %M   auto-clears "name not found"
+#   Synth endpoint: DNS lookup failing                 Major     message %M   expiry 30 min
+#   Synth endpoint: DNS lookup recovered               Healthy   message %M   auto-clears "DNS lookup failing"
+#   Synth endpoint: DNS lookup slow                    Minor     message %M   expiry 30 min
+#   Synth endpoint: DNS lookup fast again              Healthy   message %M   auto-clears "DNS lookup slow"
+#   Synth endpoint: not being checked                  Major     message %M   expiry 30 min
+#   Synth endpoint: being checked again                Healthy   message %M   auto-clears "not being checked"
+#
+# A higher expiry band auto-clears the lower ones, so an endpoint carries one
+# expiry event at a time as its certificate ages.
+#
+# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
+# evaluate alerts.
+#
+# A test that fails on the same host raises its own event on its test device.
+# The two answer different questions (this transaction failed; this
+# endpoint's certificate or name is the problem) and clear independently.

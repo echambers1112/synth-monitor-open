@@ -61,7 +61,7 @@ test('Expenses Portal', async ({ page }) => {
 
 | Element | Why it matters |
 |---|---|
-| `import … from '@synth/fixtures/http-errors.js'` | Use this instead of `@playwright/test`. It is the same API, plus it records every HTTP 4xx/5xx the page receives, which appear with the run as supporting evidence. The alias works wherever the file lives, on the host's `tests/` or uploaded. The older relative form, `'../../src/fixtures/http-errors.js'`, still works, but only for a spec **one folder below `tests/`** (`tests/expenses/portal.spec.ts`), never for an upload |
+| `import … from '@synth/fixtures/http-errors.js'` | Use this instead of `@playwright/test`. It is the same API, plus it records every HTTP 4xx/5xx the page receives, and every one an API call through `request` gets ([API tests](#api-tests)), which appear with the run as supporting evidence. The alias works wherever the file lives, on the host's `tests/` or uploaded. The older relative form, `'../../src/fixtures/http-errors.js'`, still works, but only for a spec **one folder below `tests/`** (`tests/expenses/portal.spec.ts`), never for an upload |
 | `test('Expenses Portal', …)` | The **test name**: what the UI, the SL1 index and the event text call it |
 | `test.step('Log in', …)` | Each step is **measured and reported separately**, and becomes its own SL1 metric (`expenses_portal__log_in`). Name steps for what a person would say broke |
 | `requireEnv()` inside the test | Credentials come from the environment, never from the file. Reading them *inside* the test makes a missing variable fail the run with a clear message |
@@ -88,6 +88,107 @@ test('Expenses Portal', async ({ page }) => {
   that is what you mean to monitor. A test that runs unchanged elsewhere is easier to keep.
 - **Keep timeouts honest.** The default for an assertion is 5 seconds; raise it per
   assertion (`{ timeout: 15_000 }`) for pages known to be slow, rather than globally.
+
+## API tests
+
+A test can call an HTTP API directly, with no browser. Use Playwright's `request` fixture
+instead of `page`. Everything else works as it does for a page test: the wizard,
+schedules, steps, run history, SLOs and SL1.
+
+```ts
+import { test, expect } from '@synth/fixtures/http-errors.js';
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Required env var ${name} is not set.`);
+  return value;
+}
+
+const BASE_URL = 'https://orders.example.com/api/v2';
+
+test('Orders API', async ({ request }) => {
+  const headers = { Authorization: `Bearer ${requireEnv('ORDERS_API_TOKEN')}` };
+  let orderId: string;
+
+  await test.step('List orders', async () => {
+    const response = await request.get(`${BASE_URL}/orders?limit=1`, { headers });
+    expect(response.status()).toBe(200);
+    const body = await response.json();
+    expect(body.items.length).toBeGreaterThan(0);
+    orderId = body.items[0].id;
+  });
+
+  await test.step('Fetch one order', async () => {
+    const response = await request.get(`${BASE_URL}/orders/${orderId}`, { headers });
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ id: orderId });
+  });
+});
+```
+
+- **One `test.step` per call.** Each call is then timed and reported on its own, and
+  becomes its own SL1 metric (`orders_api__list_orders`).
+- **Assert on the status and the body.** A 200 with an empty list or an error object is
+  not success. Assert on `response.status()` rather than passing `failOnStatusCode`,
+  which throws before the monitor can record the response.
+- **Chain values between steps.** Read an id or a token from one response and use it in
+  the next call, as `orderId` does above.
+- **Declare the token; keep a non-secret base URL in the file.** The token is declared
+  like any credential (see [Credentials and tests](#credentials-and-tests)). Every
+  declared value is redacted wherever it appears in what the monitor stores, so a base
+  URL declared as a value shows as `[REDACTED]/orders` in the HTTP errors list. Declare
+  it only if the address itself is sensitive.
+- **Mind the target's rate limits.** A test that runs every five minutes from several
+  monitors is real traffic. Ask the API's owner what is acceptable, and use the slowest
+  schedule that still tells you what you need.
+- **HTTP and HTTPS only.** GraphQL is an HTTP POST and works the same way. Other protocols
+  are not supported.
+
+`tests/example/api-health.spec.ts` is a two-step example that calls the monitor's own
+health endpoint. It needs no credentials, so you can add it through the wizard to see an
+API test working.
+
+### What is recorded
+
+Every call made through the test's `request` fixture that answers 4xx or 5xx appears in
+the run's HTTP errors list, as a page's errors do. It is evidence only: the run passes or
+fails on your assertions. A test that checks for an expected `401` will therefore still
+list that `401` on a passing run. Not recorded:
+
+- calls through `page.request`, or through a request context the spec creates itself;
+- calls made with `failOnStatusCode: true` (the status is still in the run's error text).
+
+A failed API run has no screenshot. Its evidence is the assertion message, the HTTP
+errors list and the trace.
+
+### Tokens the test obtains while it runs
+
+Only **declared** values are redacted. A token the test gets while it runs, from a login
+call, an OAuth token request or a value chained from one response into the next, is
+stored as is wherever it appears. Error text is visible to every signed-in user and to
+SL1, which reads results without signing in. So:
+
+- send runtime tokens in a header, never in a query string, so they cannot appear in an
+  error URL;
+- assert on specific fields of a token-issuing response (its status, that a token is
+  present), never on the whole body, so a failure does not print the token.
+
+A failed run's **trace** records every request and response, headers included, without
+redaction. Operators and Admins can download it ([Chapter 7](07-security.md)). Give API
+tests a **read-only, least-privilege token** wherever the target allows one.
+
+### Performance targets for API tests
+
+The deployment's default performance target T is sized for page loads, which take
+seconds. An API call usually takes well under a second, so against the default every API
+run rates as satisfied. An Admin should set a per-test T for each API test on its
+**Performance** tab, close to what a good call takes (often a few hundred milliseconds).
+
+An API test has no Web Vitals: its Performance tab shows **no page loads**, and it does
+not count against the Deployment page's *Web Vitals capture* row.
+
+An API run costs much less than a browser run, and starts no browser
+([Chapter 6 › Capacity](06-operating.md#capacity)).
 
 ## Credentials and tests
 

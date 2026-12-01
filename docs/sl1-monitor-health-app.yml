@@ -86,9 +86,12 @@ low_code:
 
     - json
 
-    # One row per test, indexed by test name.
+    # One row per test, indexed by its SL1 key, test_key: it never changes when
+    # the test is renamed, so a rename keeps this index's history. It equals the
+    # test name for every test that existed before monitor v29, and `|| test_name`
+    # reads a monitor older than v29, which sends no test_key, as before.
     - jmespath:
-        value: "tests[].{_index: test_name, _value: monitor_state}"
+        value: "tests[].{_index: test_key || test_name, _value: monitor_state}"
         index: true
 
 # ─── Collection Object 2: Monitor Detail ────────────────────────
@@ -102,7 +105,7 @@ low_code:
 # for visibly different reasons. Without this an operator sees `ok` and cannot
 # tell a working monitor from one nobody has ever triggered.
 #
-# The _index MUST match Object 1's (test_name) so SL1 pairs them per test.
+# The _index MUST match Object 1's (the SL1 key) so SL1 pairs them per test.
 #
 # low_code:
 #   version: 2
@@ -112,7 +115,7 @@ low_code:
 #         verify: false
 #     - json
 #     - jmespath:
-#         value: "tests[].{_index: test_name, _value: detail}"
+#         value: "tests[].{_index: test_key || test_name, _value: detail}"
 #         index: true
 
 # ─── Collection Object 3: Test Name ─────────────────────────────
@@ -121,8 +124,8 @@ low_code:
 #   Class Type:  Config Character [10]
 #   Group:       1
 #
-# The index is already the test name, so this maps it to itself. The alerts
-# use it as their label (%L), so every tester event names its test.
+# Maps each test's index to its current name. The alerts use it as their
+# label (%L), so every tester event names its test, by the name it has now.
 #
 # low_code:
 #   version: 2
@@ -132,7 +135,7 @@ low_code:
 #         verify: false
 #     - json
 #     - jmespath:
-#         value: "tests[].{_index: test_name, _value: test_name}"
+#         value: "tests[].{_index: test_key || test_name, _value: test_name}"
 #         index: true
 
 # ─── Collection Object 4: Seconds Since Last Run ────────────────
@@ -152,7 +155,7 @@ low_code:
 #         verify: false
 #     - json
 #     - jmespath:
-#         value: "tests[].{_index: test_name, _value: seconds_since_last_run}"
+#         value: "tests[].{_index: test_key || test_name, _value: seconds_since_last_run}"
 #         index: true
 
 # ─── Validated output ───────────────────────────────────────────
@@ -176,6 +179,7 @@ low_code:
 #     "tests": [
 #       {
 #         "test_name": "Checkout Transaction",
+#         "test_key": "Checkout Transaction",
 #         "monitor_state": "stale",
 #         "detail": "overdue",
 #         "last_run": "2026-09-01 15:05:57",

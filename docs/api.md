@@ -27,7 +27,7 @@ Some routes add fields alongside `error` (`POST /api/tests/:name/run` adds
 **Rate limit.** 100 requests per minute per client across the UI and API, and
 a separate 600 per minute per client for each of the machine routes —
 `/api/results/latest`, `/api/monitor/status`, `/api/slos/latest`,
-`/api/runs/:runId/screenshot` and `/api/health` — so browser traffic can never exhaust SL1's polling
+`/api/endpoints/latest`, `/api/runs/:runId/screenshot` and `/api/health` — so browser traffic can never exhaust SL1's polling
 (`src/auth/client-source.ts`). Exceeding either returns 429. Behind the bundled
 nginx the client is the address nginx saw (its `X-Real-IP`); that header is
 believed only from the proxy (`TRUSTED_PROXY_ADDRS`). The sign-in forms carry
@@ -126,6 +126,7 @@ credentials, or exists to create the session:
 | `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
 | `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
 | `GET /api/slos/latest` | SLO figures for SL1's SLO discovery and SLO Dynamic Applications (schema 22). A third recorded judgment beside the Apdex and by-name ones, not inherited by analogy: it returns every SLO by its Admin-chosen name, which may name a customer service, with its figures. Accepted because SL1 polls with no credentials and the name is the device's own. It never carries the owner, the description, the objectives, a key transaction's name or any T, and it writes nothing. See [SLOs](#slos). |
+| `GET /api/endpoints/latest` | Certificate and DNS figures for SL1's endpoint discovery and endpoint Dynamic Applications (schema 31). A fourth recorded judgment, not inherited: it returns every checked host name and port with its certificate state, expiry figures, issuer and fingerprint, DNS state and lookup time, and the *number* of tests reaching it. That is wider than before in two ways: an Admin-added endpoint can name an internal host no test result ever showed, and an issuer can name an internal CA. Accepted over a machine credential, which would be new setup for every deployment. It never carries a resolved address, a CNAME, a test name, a location, a network, a worker or a resolver, and it writes nothing. See [Endpoints](#endpoints). |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
 | `/login`, `/logout` | Exempt by definition. |
 | `/login/local` | Break-glass sign-in for built-in Admins. Mounted only under LDAP or OIDC; 404 under built-in accounts, where `/login` is that form. |
@@ -229,7 +230,13 @@ value is tried as a test name, by the same rules. The full order is:
 1. a group, exactly;
 2. a group, normalised;
 3. a test, exactly;
-4. a test, normalised (two tests that normalise alike match neither).
+4. a test, normalised (two tests that normalise alike match neither);
+5. a renamed test's old name, exactly;
+6. an old name, normalised (two that normalise alike match neither).
+
+An old name therefore reaches its renamed test only while no group or test
+holds that name: a device SL1 has not renamed yet keeps collecting, and once
+another test takes the name, the device collects that test instead.
 
 A group therefore always wins: a test named after a group that holds other
 tests is answered with that group's rows (the Deployment page warns about such
@@ -247,8 +254,11 @@ requested by SL1", or "Waiting for SL1" with the device name to create). **A
 request that resolves to a test is recorded the same way**, in its own table
 (`sl1_test_requests`) and keyed on the test name it resolved to, so every
 spelling of one test writes one row; that test then shows "Requested by SL1"
-whatever its groups. Nothing is recorded for a name that matches neither. This
-is the route's only write, and it never fails the response. Because the route
+whatever its groups. **A request that resolves through an old name** also
+updates that old name's last-requested time, at most once a minute and only for
+an old name that exists, so the test's Skylar One tab can say SL1 still polls it
+by the old name. Nothing is recorded for a name that matches nothing. These are
+the route's only writes, and it never fails the response. Because the route
 needs no sign-in, anyone who can reach the monitor can make a group look
 requested: the record means *requested*, never *collected*. Drafts and test
 runs never appear in this response.
@@ -285,7 +295,10 @@ Field notes that matter when building thresholds:
   on it.)
 - **`step_name`** is the SL1 collection object index, formatted
   `{test}__{step}` with a double underscore. Both halves are lowercased with
-  `[^a-z0-9]+` collapsed to `_`.
+  `[^a-z0-9]+` collapsed to `_`. `{test}` is the test's fixed SL1 key, not its
+  current name (schema 29): the name for a test that existed before the
+  upgrade, so its indexes did not change, and `test-<id>` for a test created
+  since (`test_42__log_in`). A rename never changes an index.
 - **`seconds_since_last_run`** is computed at request time, so it climbs on its
   own — it is the value to threshold to notice the monitor has *stopped*. Every
   other field freezes at its last healthy value if Playwright dies, and looks
@@ -322,17 +335,21 @@ All three are present on every step, passing or failing.
   `status == 0` and `consecutive_failures >= 2`; it clears when `status == 1`.
 - **`failure_url`** (string or `null`) — a stable per-test link,
   `<SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/latest-failure`, which
-  redirects to the test's newest failed run. It is the same on every poll. It is
+  redirects to the test's newest failed run that was not a monitor problem, an
+  interrupted run included, the run the event text describes. It is the same on every poll. It is
   `null` — present, not omitted — when `SYNTH_PUBLIC_URL` is not configured.
 - **`event_text`** (string) — `display_name`, plus ` - <failure_url>` when a
   public URL is configured. It is meant to be the event message (for example in
   a Label-class collection object read as `%L`), and it is **deliberately
-  stable across runs**: it holds no count, run id, timestamp or error text, so it
-  is byte-identical on every poll until a test or step is renamed. A message that
-  changed per run would become a new event under SL1 message matching and break
-  auto-clear. It is capped at 240 characters (provisional, pending confirmation
-  against SL1's message field); when over the cap, the test and step names are
-  truncated with `...` and the link is never cut.
+  stable across runs**: it holds no count, run id, timestamp or error text. A
+  step row's text is byte-identical on every poll until a test or step is
+  renamed. The `(whole run)` row's also names a failed run's likely cause (see
+  below), so it is byte-identical across runs that failed the same way and
+  changes only when the cause, its detail, its host or its step changes. A message that changed per run would become a
+  new event under SL1 message matching and break auto-clear. It is capped at
+  240 characters (provisional, pending confirmation against SL1's message
+  field); when over the cap, the test and step names are truncated with `...`
+  and the link is never cut.
 
 #### The `(whole run)` row
 
@@ -363,9 +380,31 @@ failure is never two events:
 - **`error`** is the run's bounded error when this row is the one failing,
   otherwise `null`.
 - **`run_id`, `test_name`, `last_run`, `http_error_count`,
-  `consecutive_failures`, `failure_url`, `event_text`** are built exactly as
-  for any other row (`event_text` from this row's `display_name`), with the
-  same keys and types.
+  `consecutive_failures`, `failure_url`** are built exactly as for any other
+  row, with the same keys and types.
+- **`event_text`** is built from this row's `display_name` as for any other
+  row, until the latest run failed with a stored likely cause. It then reads
+  `<Test> > (whole run) - <cause> <detail> on <host> at <step> - <failure_url>`:
+
+  ```text
+  Checkout Transaction > (whole run) - dns ERR_NAME_NOT_RESOLVED on shop.example.com at Open page - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure
+  ```
+
+  `<cause>` is one of `dns`, `connect`, `tls`, `http_status`, `js_error`,
+  `element_not_found`, `assertion`, `timeout` or `unknown`; `<detail>` is a
+  fixed code (a network code such as `ECONNREFUSED`, an HTTP status such as
+  `503`, a script error class, or `TEST_TIMEOUT` / `ACTION_TIMEOUT` /
+  `EXPECT_TIMEOUT`), omitted with its space when there is none; ` on <host>`
+  is omitted when there is no host, and the host is only ever a plain name
+  (an IP address, or anything with a path, query, port or user, is left out);
+  `<step>` is the innermost failed step, or the words `outside a named step`
+  replace ` at <step>`. Over the cap the step is cut first, then the host,
+  then the name; the cause code, its detail and the link are never cut. A
+  passed run, and a failed run with no stored cause, read exactly as before.
+  Skylar One rolls a changed message into the open event: the event keeps
+  its id, its count rises and its message is replaced by the newest text,
+  and the Healthy policy still clears it. Proven in the lab on 12.3 and 12.5
+  for both Dynamic Applications that alert on this row.
 
 *No Dynamic Application change is needed.* An existing Dynamic Application
 discovers one additional index per test on its next discovery and applies the
@@ -433,8 +472,8 @@ alerts read none of them.
   ` - <SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/performance` (the
   test's Performance tab) when a public URL is configured. It is the message
   of the "Apdex below target" alert and follows the same rule as `event_text`:
-  no score, count or time, so it is byte-identical on every poll whatever the
-  score does, and a stable message is what lets the event auto-clear. Capped
+  no score, count or time, and never the likely cause, so it is byte-identical
+  on every poll whatever the score does, and a stable message is what lets the event auto-clear. Capped
   like `event_text`; the link is never cut. Without a public URL it is the
   `display_name` alone.
 - **`vitals_over_threshold`** (number or `null`, schema 19) — how many of the
@@ -559,6 +598,7 @@ for why this is exempt and what it deliberately exposes.
   "tests": [
     {
       "test_name": "Checkout Transaction",
+      "test_key": "Checkout Transaction",
       "monitor_state": "stale",
       "detail": "overdue",
       "last_run": "2026-09-01 15:05:57",
@@ -566,6 +606,7 @@ for why this is exempt and what it deliberately exposes.
     },
     {
       "test_name": "Vaulted Login",
+      "test_key": "test-42",
       "monitor_state": "vault_unreachable",
       "detail": "vault_fetch_failed",
       "last_run": "2026-09-02 15:05:57",
@@ -574,6 +615,14 @@ for why this is exempt and what it deliberately exposes.
   ]
 }
 ```
+
+**`test_key`** (schema 29) is the test's fixed SL1 key, the same one that
+prefixes its `step_name`s: its name for a test that existed before the
+upgrade, `test-<id>` for one created since. A rename never changes it. From
+PowerPack v0.10, discovery identifies each test device by `test_key`, falling
+back to `test_name` when it is absent (an older monitor), and Monitor Health
+indexes on the same value, so a renamed test keeps its device. It tells an
+unauthenticated caller a row id, which identifies nothing outside this monitor.
 
 **Takes no `?group=` parameter, deliberately.** The device is the container, and
 a group filter would let a test go silent by being mislabelled — a test dropped
@@ -663,11 +712,20 @@ switched on its vitals alert, else `0`. It is set through
 [`PATCH /api/tests/:name/vitals-alert`](#patch-apitestsnamevitals-alert--admin)
 only; `POST /api/tests` and `npm run seed` never change it.
 
+A row also carries the test's identity (schema 29): **`title`**, the title its
+spec reports, set when the test is created and never changed by a rename;
+**`sl1_key`**, its fixed SL1 key (see `step_name` above); and **`name_since`**,
+when it took its current name.
+
 ### `GET /api/tests/:name` — Viewer
 
 One test by name. `404` when it does not exist.
 
 `:name` is the test's name, URL-encoded — names contain spaces (`Checkout%20Transaction`).
+**Every `/api/tests/:name` route also accepts a renamed test's old name** and acts
+on the renamed test, until another test takes that name. That includes
+`DELETE`: deleting by an old name deletes the renamed test. A page under
+`/ui/tests/<old name>` redirects to the test's current address.
 
 ### `GET /api/tests/:name/runs` — Viewer
 
@@ -782,6 +840,7 @@ Trigger a run immediately, outside the schedule.
 | 422 | `{"error": "This test's definition does not name a runnable spec file."}` | |
 | 503 | `{"error": "The scheduler is not available."}` | No scheduler attached to this process. |
 | 503 | `{"error": "…", "status": "at-capacity"}` | The monitor is at its concurrency cap. Try again shortly. |
+| 503 | `{"error": "…", "status": "stopping"}` | The monitor is shutting down: it has stopped starting runs and is letting the runs in progress finish (up to five minutes) before it exits. Nothing was started or recorded. Try again once it is back, after the restart. |
 | 202 | `{"ok": true, "status": "dispatched"}` | **Control plane.** Sent to the worker that holds the test, which starts it on its next sync. The attempt is already on Activity. |
 | 503 | `{"error": "…", "status": "no-eligible-worker"}` | **Control plane.** No connected worker holds the test, so nothing was sent or queued. `error` says why: the worker holding it is not connected, the test is moving to another worker, no worker can run it (with placement's reason), or the test is disabled. A disabled test cannot be Run now on a control plane. |
 
@@ -1038,6 +1097,38 @@ Returns `{ "ok": true, "groups": [...] }`; `400` if `groups` is not an array,
 to another group moves it to another Virtual Device's poll, and the old device
 stops seeing it.
 
+### `PATCH /api/tests/:name/name` — **Admin**
+
+Rename a test. JSON only, like the account actions (`415` for another content
+type, `400` for a body that is not an object); the tier check runs first.
+
+```json
+{ "name": "Checkout Transaction (EU)" }
+```
+
+The test keeps its id, its spec title and its SL1 key, so its step indexes,
+start time and SL1 device identity are unchanged. In one transaction its runs,
+hourly and availability counts and SL1 request record move to the new name;
+its attempts and change history move from when it took its current name, so a
+deleted test that once had the same name keeps its own. The old name becomes an
+alias of the test, and the rename is recorded in its history. SLOs, stored
+values, step thresholds and placement are keyed by the test and need nothing.
+
+```json
+{ "ok": true, "name": "Checkout Transaction (EU)", "previousName": "Checkout Transaction",
+  "url": "/ui/tests/Checkout%20Transaction%20(EU)", "orphanRunsRemoved": 0, "warnings": [] }
+```
+
+`orphanRunsRemoved` counts runs a hand-run had left under the new name while no
+test had it; they are removed, as Go live removes them. `warnings` lists, without
+refusing: a name that is also a group (SL1 asks for a group first), and an old
+name SL1 asked for in the last day (a device still named after it will collect
+this test).
+
+`400` for a name that is empty, unchanged, `(deployment)`, over 128 characters,
+or contains `&`, `#`, `%` or `+`; `403` below Admin; `404` for an unknown test;
+`409` when another test has the name or a draft has chosen it.
+
 ### `PATCH /api/tests/:name/labels` — **Admin**, control plane only
 
 Where a test runs: its location and, optionally, its network zone, in the
@@ -1053,7 +1144,8 @@ spaces, dots, underscores or hyphens, starting with a letter or digit. An empty
 array is no labels: the deployment's default location (the first location any
 worker reported), any zone. Returns `{ "ok": true, "labels": [...] }`; `400`
 for a body that is not an array (checked before validation, so `null` never
-becomes `[]`) or a label outside the vocabulary, `403` below Admin, `404` for
+becomes `[]`), a label outside the vocabulary, or (schema 30) a key no
+[location](#locations--admin-control-plane-only) has, `403` below Admin, `404` for
 an unknown test. Audited in the test's history. The change re-runs placement:
 a test is never placed on a named worker, and a test already running elsewhere
 is never moved in one step. In this version a running test is not moved at
@@ -1521,8 +1613,9 @@ Start a test run: `{"kind": "normal" | "fault", "expectedRevision": n}`.
 nothing counts: it is excluded from the test's history, Failures, Activity and
 SL1, and removed when the draft goes live or is deleted. `409` while one is in
 progress; a `fault` run needs a fault switch and a passing normal run on the
-current file and values. `503` when this monitor cannot start runs, or with
-`"status": "at-capacity"` at the concurrency cap.
+current file and values. `503` when this monitor cannot start runs, with
+`"status": "at-capacity"` at the concurrency cap, or with `"status": "stopping"` while
+the monitor shuts down (try again once it is back).
 
 On a control plane the run is sent to a worker that the draft's labels and declared
 credentials make eligible (the checklist's own answer), and the response is the same
@@ -1632,7 +1725,7 @@ that holds the live test. When the test run could not start, `trial` is
 `{"outcome": "test-running" | "vault-unreachable" | "no-eligible-worker" | …, "message": "…"}`
 and the change is saved: run it again later. `no-eligible-worker` (control plane only)
 means the worker holding the test is not connected or none holds it; `message` gives the
-reason.
+reason. `stopping` means the monitor was shutting down; run it again once it is back.
 
 | Status | Meaning |
 |---|---|
@@ -1654,8 +1747,8 @@ interrupted or failed for reasons outside the code. `{}`. `202 {"logId": n}`.
 `409` while its test run is in progress, while a scheduled run of the test
 holds its slot, or when the live code changed since the change was saved
 (open the editor again); `404` when nothing waits; `503` when this monitor
-cannot start test runs, and on a control plane when no connected worker holds the
-test, with the reason in `error`. On a control plane a started run is sent to the
+cannot start test runs, while it shuts down, and on a control plane when no connected
+worker holds the test, with the reason in `error`. On a control plane a started run is sent to the
 test's worker and answers the same `202 {"logId": n}`.
 
 ### `POST /api/tests/:name/spec-change/accept` — **Admin**
@@ -1804,6 +1897,163 @@ pages). Without `month`, the last complete month. Columns: `slo`, `owner`,
 row carries that month's own figures. `definition_changes` names the dates of the edits
 that recomputed the month. `Cache-Control: no-store`: an edit recomputes every month it
 touches. `400 { error }` for a malformed month.
+
+---
+
+## Endpoints
+
+An endpoint is a host, a port and a protocol whose certificate and DNS the monitor checks
+on its own schedule, beside the test runs (schema 31). Every `https` host a scheduled run
+or Run now reaches is **found** by itself; an Admin **adds** others. A check never fails a
+test. Reading endpoints is any tier's (the pages under `/ui/endpoints`); every write is
+**Admin**, and every write route is mounted in both roles. The states, intervals and
+retirement rules are in the [endpoint checks reference](reference/endpoint-checks.md).
+
+### `GET /api/endpoints/latest` — no session
+
+The SL1 feed. With no query string, every endpoint not retired whose name fits in 128
+characters; with `?endpoint=<name>`, that endpoint only, matched exactly and then in its
+normalised form (lower-cased host, punycode, no trailing dot). An unknown name, or a
+repeated `?endpoint=`, returns an empty `endpoints` list with 200. Shaped for jmespath
+with `index: true`, indexed by `endpoint_key`.
+
+```json
+{
+  "container_id": "synth-monitor-01",
+  "polled_at": "2026-11-28T09:10:00.000Z",
+  "endpoints": [
+    {
+      "endpoint_name": "endpoint:shop.example.com:443",
+      "endpoint_key": "endpoint:shop.example.com:443",
+      "days_remaining": 41,
+      "lifetime_left_percent": 46,
+      "cert_state": "ok",
+      "cert_detail": "none",
+      "cert_expiring": "leaf",
+      "cert_issuer": "C=US, O=Let's Encrypt, CN=R11",
+      "cert_fingerprint": "3f9a…(64 hex digits)",
+      "days_since_cert_change": 49,
+      "dns_state": "ok",
+      "dns_lookup_ms": 12,
+      "minutes_since_check": 3,
+      "interval_minutes": 15,
+      "tests_using": 2,
+      "ignores_https_errors": 0
+    }
+  ]
+}
+```
+
+No value is ever empty: before a first check a state is `not_checked`, a number is `-1`
+and a string `none`. Checked from several locations, the certificate fields come from
+the location whose certificate is worst, the DNS fields from the one whose DNS is worst,
+and `minutes_since_check` from the one checked longest ago. `tests_using` counts the tests
+that reached the endpoint in the last 7 days, never naming them. A resolved address, a
+CNAME, a test name, a location, a network, a worker or a resolver is never sent. Consumed
+by `docs/sl1-endpoint-discovery-app.yml` and `docs/sl1-endpoint-app.yml`.
+
+Like `GET /api/slos/latest`, this route records nothing.
+
+### `POST /api/endpoints` — **Admin**
+
+Add an endpoint. `Content-Type: application/json` and a JSON-object body are required
+(`415` / `400`), checked after the tier, as for the account routes. Fields are validated
+as sent, never coerced (`"443"` is refused).
+
+```json
+{
+  "host": "mail.example.com",
+  "port": 587,
+  "protocol": "smtp",
+  "interval_minutes": 15,
+  "backups": ["10.0.0.53"]
+}
+```
+
+`protocol` is `tls` (direct TLS) or one of `smtp`, `ldap`, `imap`, `pop3`, `postgres`,
+`ftp`, `xmpp` (STARTTLS). `port` is 1 to 65535. `interval_minutes` is a whole number, at
+least 5 (default 15). `backups` is at most two IP addresses with optional ports, `[]` for
+none; omitted or `null`, the location's apply. On a control plane, `location` (a location
+key) and optionally `zone` (a network key there) name where it is checked from; with
+neither, the default location. On all-in-one, naming a location is `400`.
+
+`201 { "ok": true, "outcome": "created", "endpoint": { … } }`. An endpoint with the same
+host, port and protocol that was found converts to added, with the given settings:
+`200`, `"outcome": "converted"`. One already added is `409`, with its `id`. The answer's
+`endpoint`:
+
+```json
+{
+  "id": 12, "host": "mail.example.com", "port": 587, "protocol": "smtp",
+  "sl1_name": "endpoint:mail.example.com:587/smtp", "origin": "added",
+  "interval_minutes": 15, "accepted_fingerprint": null, "backups": ["10.0.0.53"],
+  "location": null, "zone": null, "retired_at": null, "created_at": "2026-11-28T09:00:00.000Z"
+}
+```
+
+`backups` is `null` when the location's apply and `[]` when none are asked. `location`
+and `zone` are `null` for the default location. `sl1_name` is fixed at creation. A host
+whose name would make it longer than 128 characters is refused.
+
+### `PATCH /api/endpoints/:id` — **Admin**
+
+Change any of `interval_minutes`, `backups` (`null` goes back to the location's, `[]`
+asks none) and `accept_fingerprint`. `accept_fingerprint` is the SHA-256 fingerprint of a
+self-signed certificate the endpoint's page shows (any case, with or without colons);
+`null` stops accepting it. An acceptance is stored only when a location's latest check saw
+exactly that certificate; otherwise `409` and nothing changes. A value equal to the stored
+one writes nothing. `200 { "ok": true, "endpoint": { … } }`. `400` with none of the three
+fields.
+
+### `POST /api/endpoints/:id/convert` — **Admin**
+
+Keep a found endpoint as an added one, so it never retires. Body `{}`.
+`200 { "ok": true, "outcome": "converted", "endpoint": { … } }`; `409` when it is
+already added.
+
+### `DELETE /api/endpoints/:id` — **Admin**
+
+Remove an endpoint, with a JSON-object body (`{}`). `200 { "ok": true, "outcome": … }`:
+
+| `outcome` | When |
+|---|---|
+| `deleted` | No test reached it in the last 7 days. It is deleted with its results and history; its audit stays |
+| `found` | A test did reach it. It goes back to being a found endpoint, and retires on its own from then on |
+
+| Status | Meaning (all four endpoint routes) |
+|---|---|
+| 400 | A field that fails validation; `error` says which |
+| 404 | No endpoint with that id, or it is retired |
+| 409 | Already added, or a fingerprint the latest check did not see |
+| 415 | Not `application/json` |
+
+### `PUT /api/settings/endpoints` — **Admin**
+
+The deployment-wide endpoint settings. Give `trusted_cas`, `backup_resolvers`, or both
+(`400` with neither).
+
+```json
+{
+  "trusted_cas": "-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----\n",
+  "backup_resolvers": ["10.0.0.53", "10.0.0.54"]
+}
+```
+
+`trusted_cas` is a PEM bundle of the private CAs every check trusts, in both roles,
+holding certificates and nothing else (`400` for a key or any other text); `null` or an
+empty string trusts none. `backup_resolvers` sets the all-in-one backups (at most two,
+as above; `null` for none). On a control plane `backup_resolvers` is `400`: backups are
+set per location there ([Locations](#locations--admin-control-plane-only)). Each change
+is audited.
+
+```json
+{
+  "ok": true,
+  "trusted_cas": [{ "subject": "CN=Example Internal CA", "issuer": "CN=Example Internal CA",
+                    "not_after": "2031-01-01T00:00:00.000Z", "fingerprint": "…(64 hex digits)" }],
+  "backup_resolvers": ["10.0.0.53", "10.0.0.54"]
+}
+```
 
 ---
 
@@ -2035,18 +2285,62 @@ is `415`, a body that is not a JSON object is `400` (send `{}` when there are no
 fields), and the tier check runs first, so a non-Admin gets `403` whatever they
 send. Each change writes a `worker_audit` row naming the Admin.
 
-#### `POST /api/worker-tokens` — **Admin**
+#### Locations — **Admin**, control plane only
 
-Issue a join token.
+A location (schema 30) is a geo location and, optionally, a network there. Its
+identity is a fixed key pair, which is exactly the `location=` and `zone=`
+label values that join tokens, workers, tests and placements carry; renaming a
+location changes only its names, so nothing that carries its keys moves. A
+location is shown as `geo` or `geo / network`. There is no delete. These routes
+log each change; they write no audit row.
+
+`GET /api/locations` lists every location:
 
 ```json
-{ "location": "London", "zone": "dmz" }
+{ "locations": [
+  { "id": 4, "name": "Frankfurt / DMZ", "geo_name": "Frankfurt", "network_name": "DMZ",
+    "key_location": "frankfurt", "key_zone": "dmz", "backup_resolvers": null }
+] }
 ```
 
-`location` is required and `zone` is optional. Each is 1 to 64 letters, digits,
-spaces, dots, underscores or hyphens, starting with a letter or digit. They
-become the labels `location=London` and `zone=dmz`, which every worker that
-enrolls with the token keeps.
+`POST /api/locations` creates one: `{ "geo_name": "Paris", "network_name": "Core" }`
+for a new geo (`network_name` optional; keyed `loc-<id>` and `net-<id>`), or
+`{ "geo_key": "frankfurt", "network_name": "Lab" }` for a network at an existing
+geo, which shares that geo's key, so a test labelled with the geo alone runs at
+any of its networks. `201 { "location": … }`. Names are 1 to 64 characters
+after trimming, with no control characters. `400` for a missing or invalid
+name or an unknown `geo_key`; `409` for a geo name another geo has, or a
+network name the geo already has (compared ignoring case).
+
+`PATCH /api/locations/:id` renames: `{ "geo_name": "…" }` renames the geo (every
+location with its key), `{ "network_name": "…" }` the network (`400` on a geo
+with no network). `200 { "location": … }`; `404` for an unknown id; `409` as
+above.
+
+The same route sets the location's endpoint **backup resolvers** (schema 31):
+`{ "backup_resolvers": ["10.0.0.53", "10.0.0.54:5353"] }`, at most two IP
+addresses, each with an optional port (an IPv6 address with a port is
+bracketed, `[2001:db8::53]:53`). `[]` means none here; `null` unsets them, so
+a network row goes back to its geo row's. A network row's list replaces its
+geo's. `400` for more than two, or for an entry that is not an IP address with
+an optional port. Every location in the list and in the answer carries
+`backup_resolvers` (`null` when none is set on that row). An endpoint's own
+`backups` override both ([`PATCH /api/endpoints/:id`](#patch-apiendpointsid--admin)).
+Logged, not audited, like the renames. The Deployment page's location editor
+sends this field.
+
+#### `POST /api/worker-tokens` — **Admin**
+
+Issue a join token for a location that exists.
+
+```json
+{ "location_id": 4 }
+```
+
+or the location's keys, `{ "location": "frankfurt", "zone": "dmz" }`. The
+token's labels are that location's keys, `location=frankfurt` and `zone=dmz`,
+which every worker that enrolls with the token keeps. `400` for an unknown
+location: create it first.
 
 `201`, with `Cache-Control: no-store`:
 
@@ -2054,7 +2348,8 @@ enrolls with the token keeps.
 {
   "id": 3,
   "token": "sjt_3_…",
-  "labels": ["location=London", "zone=dmz"],
+  "labels": ["location=frankfurt", "zone=dmz"],
+  "location": "Frankfurt / DMZ",
   "fingerprint": null,
   "fingerprintCommand": "openssl s_client -connect <control-plane-host>:443 …"
 }
@@ -2083,21 +2378,21 @@ until its lease runs out, so drain a worker before revoking it. `200`, `404` and
 
 A worker is not a user. These routes take no session, and a session cookie sent
 to them is ignored. Every JSON body carries `protocol`, the worker protocol
-version (currently `1`); a control plane serves its own version and the one
+version (currently `2`); a control plane serves its own version and the one
 before it, and answers anything else `426` with `{"error": "…", "protocol": N}`,
 where `N` is the version the worker needs.
 
 #### `POST /api/worker/enroll` — a join token
 
 ```json
-{ "protocol": 1, "join_token": "sjt_3_…", "name": "worker-london-1" }
+{ "protocol": 2, "join_token": "sjt_3_…", "name": "worker-london-1" }
 ```
 
 `name` is what the worker calls itself (1 to 128 printable ASCII characters); it
 is shown to Admins and is not an identity. `201`, with `Cache-Control: no-store`:
 
 ```json
-{ "protocol": 1, "worker_id": 12, "credential": "swc_12_…", "labels": ["location=London", "zone=dmz"] }
+{ "protocol": 2, "worker_id": 12, "credential": "swc_12_…", "labels": ["location=London", "zone=dmz"] }
 ```
 
 `credential` is shown this once. `401 {"error": "The join token was not accepted."}`
@@ -2111,7 +2406,7 @@ minute per worker.
 #### `POST /api/worker/sync`
 
 ```json
-{ "protocol": 1, "credential_names": ["SHOP_USER", "SHOP_PASSWORD"], "vault_capable": false }
+{ "protocol": 2, "credential_names": ["SHOP_USER", "SHOP_PASSWORD"], "vault_capable": false }
 ```
 
 `credential_names` are the names of the environment variables the worker can
@@ -2127,7 +2422,7 @@ carry the rest of the lease's conversation:
 
 ```json
 {
-  "protocol": 1, "credential_names": [], "vault_capable": false,
+  "protocol": 2, "credential_names": [], "vault_capable": false,
   "released": [{ "test_id": 41, "location": "London", "epoch": 7 }],
   "gaps": [{ "test_id": 41, "location": "London", "epoch": 7,
              "from": "2026-11-17T10:29:00.000Z", "to": "2026-11-17T10:41:15.000Z", "reason": "lease-lapsed" }],
@@ -2147,7 +2442,7 @@ released at once, with no gap, and it is given none until it syncs again.
 
 ```json
 {
-  "protocol": 1,
+  "protocol": 2,
   "revision": "9f2c41d0a7b3e685",
   "timezone": "Europe/London",
   "assignments": [{
@@ -2157,6 +2452,8 @@ released at once, with no gap, and it is given none until it syncs again.
     "state": "assigned",
     "test": {
       "name": "Checkout",
+      "title": "Checkout",
+      "step_prefix": "Checkout",
       "cron_schedule": "*/5 * * * *",
       "spec_hash": "3f9a…(64 hex digits)",
       "ignore_https_errors": false,
@@ -2170,6 +2467,14 @@ released at once, with no gap, and it is given none until it syncs again.
   "commands": []
 }
 ```
+
+Protocol 2 added `title`, the title the test's spec reports, which the worker
+matches results on, and `step_prefix`, the test's fixed SL1 key, which keys its
+step thresholds and start offset; neither changes when the test is renamed. A
+worker on protocol 1 is sent the title as `name` and thresholds keyed by it,
+and is never given two tests with the same title: such a test is left to a
+protocol-2 worker, or waits unplaceable with that reason. Upgrade the control
+plane before its workers.
 
 `timezone` is the control plane's cron time zone (an IANA name): the worker
 schedules every assigned test in it, whatever its own `TZ`. Each assignment's
@@ -2231,6 +2536,31 @@ value needs no worker, and a name with a vault coordinate needs
 `vault_capable: true`. A test that declares no credential list is never placed
 (declare its credentials).
 
+**Endpoint checks** (schema 31; no protocol change). A worker that checks
+endpoints says so on every sync with `"endpoint_checks": true` (any value but a
+boolean is `400`); one that omits it is given no endpoint work. Such a worker's
+answer may carry `endpoints`, the checks it is to run, which counts toward
+`revision`:
+
+```json
+"endpoints": {
+  "trusted_cas": ["-----BEGIN CERTIFICATE-----\n…"],
+  "checks": [{
+    "endpoint_id": 12, "location": "frankfurt", "sl1_name": "endpoint:shop.example.com:443",
+    "host": "shop.example.com", "port": 443, "protocol": "tls",
+    "interval_minutes": 15, "slot_offset_ms": 412000, "created_at": "2026-11-28T09:00:00.000Z",
+    "accepted_fingerprint": null, "backups": ["10.0.0.53"]
+  }]
+}
+```
+
+An endpoint is given, at each location a test reached it from (an added one
+at its own location), to the lowest-numbered present worker there that sends
+`endpoint_checks: true`, in the endpoint's network when the location is one.
+`backups` are the resolvers that apply at that location; `[]` for none. A
+departing worker is given none. The results go back on
+[`POST /api/worker/endpoint-results`](#post-apiworkerendpoint-results).
+
 #### `POST /api/worker/results`
 
 `{ "bundles": [ … ] }`, up to 8 MiB and at most 50 bundles; more than 50 is
@@ -2251,11 +2581,47 @@ order:
 Each bundle carries the assignment it ran under, `"assignment": {"epoch": 7,
 "location": "London"}`. A bundle is stored only when the calling worker held
 that test under that epoch when the run started (within a minute either side),
-filed under that test's name, from a scheduled run, or from a run the control plane
+filed under that test's current name (whatever name the bundle carries), from a scheduled run, or from a run the control plane
 dispatched to that worker under that identity; a run buffered before its test moved is
 therefore still stored. Anything else is refused and recorded as
 a monitor problem (`not-owned`). A stored run and attempt record the worker,
 location and epoch.
+
+#### `POST /api/worker/endpoint-results`
+
+The endpoint checks a worker ran (schema 31), as `{ "results": [ … ] }`, at
+most 100 results and 2 MiB. More than 100, or no `results` array, is `400`;
+not `application/json` is `415`.
+
+```json
+{ "results": [{
+  "endpoint_id": 12, "location": "frankfurt", "checked_at": "2026-11-28T09:06:52.000Z",
+  "dns": { "…": "the DNS result" }, "cert": { "…": "the certificate result" },
+  "first_expiry": { "notBefore": "2026-09-01T00:00:00.000Z", "notAfter": "2026-11-30T23:59:59.000Z" }
+}] }
+```
+
+A result needs `dns`, `cert` or both: one without `cert` (the name did not
+resolve) keeps the last certificate stored there. The answer has one receipt
+per result, in order:
+
+```json
+{ "results": [
+  { "endpoint_id": 12, "location": "frankfurt", "ack": true,  "outcome": "stored" },
+  { "endpoint_id": 13, "location": "frankfurt", "ack": true,  "outcome": "dropped", "reason": "not-given" },
+  { "endpoint_id": 12, "location": "frankfurt", "ack": true,  "outcome": "dropped", "reason": "stale" },
+  { "endpoint_id": 14, "location": "frankfurt", "ack": false, "outcome": "retry" }
+] }
+```
+
+`ack: true` means the worker forgets the result: it was stored, or dropped for
+good. A result is stored only for an endpoint and location this control plane
+gives this worker now (else `not-given`), and only when it is newer than the
+one stored there (else `stale`, so stored state never goes back in time); a
+`checked_at` ahead of the control plane's clock is stored as now. A result
+that does not parse is dropped as `malformed`. `ack: false` (`retry`) means it
+could not be stored this time and the worker sends it again. A control plane
+older than endpoint checks answers `404`, and the worker drops what it holds.
 
 #### `POST /api/worker/artifacts/:bundleId/screenshot`
 
@@ -2379,9 +2745,12 @@ route surface is complete.
 | `GET /ui/slos/:id` | An SLO's detail: key transactions, budget across the period, burn rates, coverage, definition history |
 | `GET /ui/slos/new`, `GET /ui/slos/:id/edit` | The SLO editor (Admin) |
 | `GET /ui/slos/report?month=YYYY-MM` | The printable monthly SLO report |
+| `GET /ui/endpoints` | Endpoints: every endpoint not retired, worst first; for Admins, **Add endpoint** and the endpoint settings (trusted CAs, and in all-in-one the backup resolvers) |
+| `GET /ui/endpoints/:id` | An endpoint's page: the chain as served, DNS by location and resolver, the tests that reach it, its changes and what Skylar One receives |
+| `GET /ui/endpoints/new`, `GET /ui/endpoints/:id/edit` | The endpoint editor: add one, or change its interval and backups (Admin) |
 | `GET /ui/posture` | Deployment: what this monitor is configured to do, the identity source and its break-glass Admins (any signed-in user; break-glass activity Admin only) |
 | `GET /ui/tests/:name` | Test detail |
-| `GET /ui/tests/:name/:tab` | Test detail tab — `runs`, `steps`, `failures`, `schedule` |
+| `GET /ui/tests/:name/:tab` | Test detail tab — `runs`, `steps`, `failures`, `performance`, `source`, `schedule`, `skylar`, `endpoints` |
 | `GET /login`, `GET /logout`, `POST /logout` | Session (every method). Sign-out ends the session in that browser only |
 | `POST /login` | Built-in or LDAP sign-in (404 under OIDC) |
 | `POST /login/local` | Break-glass sign-in for built-in Admins (LDAP and OIDC only; 404 under built-in accounts) |
@@ -2421,6 +2790,8 @@ group renders all groups with a notice rather than an empty table.
 | PATCH | `/api/tests/:name/schedule` | **Admin** |
 | PATCH | `/api/tests/:name/env-scope` | **Admin** |
 | PATCH | `/api/tests/:name/groups` | **Admin** |
+| PATCH | `/api/tests/:name/labels` | **Admin** (control plane) |
+| PATCH | `/api/tests/:name/name` | **Admin** |
 | PATCH | `/api/tests/:name/file-path` | **Admin** |
 | PATCH | `/api/tests/:name/performance-target` | **Admin** |
 | PATCH | `/api/tests/:name/vitals-alert` | **Admin** |
@@ -2456,11 +2827,18 @@ group renders all groups with a notice rather than an empty table.
 | POST | `/api/slos` | **Admin** |
 | PUT | `/api/slos/:id` | **Admin** |
 | DELETE | `/api/slos/:id` | **Admin** |
+| GET | `/api/endpoints/latest` | none |
+| POST | `/api/endpoints`, `/api/endpoints/:id/convert` | **Admin** |
+| PATCH | `/api/endpoints/:id` | **Admin** |
+| DELETE | `/api/endpoints/:id` | **Admin** |
+| PUT | `/api/settings/endpoints` | **Admin** |
+| GET, POST | `/api/locations` | **Admin** (control plane) |
+| PATCH | `/api/locations/:id` | **Admin** (control plane) |
 | POST | `/api/worker-tokens` | **Admin** (control plane) |
 | POST | `/api/worker-tokens/:id/revoke` | **Admin** (control plane) |
 | POST | `/api/workers/:id/revoke` | **Admin** (control plane) |
 | POST | `/api/worker/enroll` | a join token |
-| POST | `/api/worker/sync`, `/api/worker/results`, `/api/worker/artifacts/:bundleId/screenshot` | a worker credential |
+| POST | `/api/worker/sync`, `/api/worker/results`, `/api/worker/endpoint-results`, `/api/worker/artifacts/:bundleId/screenshot` | a worker credential |
 | GET | `/api/worker/specs/:hash` | a worker credential |
 | POST | `/api/worker/traces/:runUuid`, `/api/worker/traces/:runUuid/missing` | a worker credential |
 

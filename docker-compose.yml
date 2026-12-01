@@ -34,9 +34,22 @@ services:
       - DB_PATH=/data/synth-monitor.db
       - LOG_LEVEL=${LOG_LEVEL:-info}
     restart: unless-stopped
+    # On SIGTERM the production image stops scheduling and lets runs in progress
+    # finish, for up to the watchdog's 5 minutes, before it exits (#150). The runtime's
+    # default is 10 seconds, after which it SIGKILLs and every run in progress
+    # is lost. 5m30s is the drain plus time to store the last results. Podman
+    # compose passes this to the container as its stop timeout.
+    stop_grace_period: 5m30s
+
+  # Debug and Shell are maintenance services, behind a profile so that a bare
+  # `up` starts only monitor and nginx. Without it, `up` with no service names
+  # starts debug too: a second app instance with its own scheduler on the same
+  # database, running every test twice. Naming one (`up debug`, `run shell`)
+  # still starts it; `--profile tools` starts both.
 
   # Debug: VNC on :6080 for headed browser + dev server with watch
   debug:
+    profiles: [tools]
     build:
       context: .
       target: debug
@@ -68,6 +81,7 @@ services:
 
   # Shell: maintenance access
   shell:
+    profiles: [tools]
     build:
       context: .
       target: debug

@@ -4,6 +4,67 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.26.1
+
+This release also carries v0.26.0, which was not released on its own. If you are upgrading
+from v0.25.2, everything below is new to you.
+
+**PowerPack 0.10 ships with this release.** It adds one SL1 device per endpoint the
+monitor checks (*Synth Monitor: Endpoint Discovery* and *Synth Monitor: Endpoint*, with
+fourteen certificate and DNS event policies), and identifies each test device by a key
+fixed when the test was created, so a renamed test keeps its device. Like 0.9.1 it is
+built on SL1 12.3.1 and installs on 12.3 and later; it installs over 0.9 or 0.9.1 in place.
+On a root device made by hand (SL1 12.3, where the card is not shown), align *Endpoint
+Discovery* to it yourself: see *Endpoint devices* in Chapter 4.
+
+What changed in the monitor:
+
+- **Certificate and DNS checks for every endpoint.** Each `https` host a test reaches
+  becomes an endpoint, checked every 15 minutes beside the test runs; an Admin adds other
+  hosts and ports, STARTTLS included, on the new **Endpoints** page. A check never fails a
+  test. Checks make new outbound DNS lookups and TLS handshakes.
+- **A likely cause for every failed run**, from the evidence the monitor already
+  collects: certificate, DNS, HTTP status, page or script error, a missing element, a
+  timeout. The failure page shows it, and the SL1 event text names it.
+- **Renaming tests and locations** keeps their history, scores and SLOs. Before renaming
+  a test, turn SL1's *Preserve Hostname* off on its device: SL1 turns it on for every
+  device discovery creates.
+- **API tests**: a test may call APIs with no browser, and failed API calls are recorded.
+- **Upgrades no longer lose runs.** On a stop or recreate the monitor lets runs in progress
+  finish, for up to five minutes, so **a stop can take up to five and a half minutes**.
+- **Releases sit side by side.** Each release's images carry its version tag beside
+  `:latest`, `docker-compose.prebuilt.yml` names this release's, and a rollback is
+  `SYNTH_VERSION=<earlier version>` in `.env`. When upgrading from a bundle older than
+  version tags, tag the images you run now first (step 0 of *Upgrading from an earlier
+  bundle*).
+- **A bare `up` starts only `monitor` and `nginx`.** The maintenance services `debug` and
+  `shell` are behind a profile, so they no longer start a second scheduler by accident.
+- **The *Skylar One Edge* starter lost its certificate steps**: the endpoint check does
+  that job. SL1 history for those two steps stops.
+
+**Two known limits, to be fixed in a later release:**
+
+- A host that contains a value the test declares in `.env` is never recorded as an
+  endpoint, in case the value is a secret. Tests that take their URL from `.env`, the
+  Skylar One starters among them, do not find their own host: add it on the Endpoints page.
+- **Use Docker Compose 2.22 or newer as Podman's compose provider.** podman-compose
+  cannot read `docker-compose.prebuilt.yml` (it stops on the `!reset` tag), in this and
+  every earlier bundle. `PODMAN-DEPLOY.md` now says how to set Docker Compose up.
+
+**The database migrates from schema 28 (v0.25.2) or 22 (v0.24.1) to 32** on first start,
+keeping every run, test, account and SLO; each existing test's fixed key is its current
+name. Back up `data/` first. Rolling back to v0.25.2 or v0.24.1 is choosing its tag; after
+rolling back below v0.25.0, delete `data/outbox/` by hand. Rename no test while you may
+still roll back.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
+v0.26.1 itself changes **documentation only**: the manual names PowerPack 0.10 and what it
+was proven on, and the Podman guide names the compose provider that works.
+
+After starting, `/api/health` should report `"version":"v0.26.1"` and
+`"schema_version":32`.
+
 ## v0.25.2
 
 This release also carries v0.25.1 and v0.25.0, which were not released on their own. If

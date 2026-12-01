@@ -1,22 +1,23 @@
 services:
+  # Every bundle tags its images with its release version as well as :latest
+  # (#146), so releases sit side by side and each is chosen by tag. The deploy
+  # zip's copy of this file names its own release as the default; set
+  # SYNTH_VERSION (in the shell, or in .env) to run another one you have
+  # loaded, which is how a rollback picks the previous release.
   nginx:
-    image: scilo-synth-monitor-nginx:latest
+    image: scilo-synth-monitor-nginx:${SYNTH_VERSION:-v0.26.1}
     build: !reset null
 
   monitor:
-    image: scilo-synth-monitor-monitor:latest
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
     build: !reset null
 
-  # Maintenance services, behind a profile so that a bare `up -d` starts only
-  # monitor and nginx. Without it, `up -d` with no service names would start a
-  # second app instance (debug) with its own scheduler on the same database.
-  # Naming one explicitly (`up -d shell`) still starts it.
+  # The maintenance services. Their profile is set in docker-compose.yml, so a
+  # bare `up -d` starts only monitor and nginx with or without this file.
   debug:
-    image: scilo-synth-monitor-monitor:latest
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
     build: !reset null
-    profiles: [tools]
 
   shell:
-    image: scilo-synth-monitor-monitor:latest
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
     build: !reset null
-    profiles: [tools]

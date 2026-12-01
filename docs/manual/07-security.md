@@ -27,7 +27,12 @@ flowchart LR
 The SL1 endpoints answer without a session so the Dynamic Applications need no credential.
 What they return is chosen with that in mind: names, durations, pass/fail, a bounded error
 summary, and the public link. They return no credentials, no vault topology, and nothing
-that names the sign-in method.
+that names the sign-in method. A failed run's whole-run row also carries its likely cause:
+a fixed cause code, a fixed detail code (such as `ERR_NAME_NOT_RESOLVED` or `503`) and the
+host the cause concerns, so anyone who can reach the route can read which host a failing
+test was trying to reach. That was accepted so that Skylar One needs no credential, and
+because the host is what the operator acts on. It is never a path, query, port, IP
+address, locator or page text.
 
 To narrow who can reach the SL1 paths, nginx carries a **collector allowlist**: the
 `geo $sl1_allowed` block in `nginx/nginx.conf`. It ships open. Add your collectors' CIDRs,

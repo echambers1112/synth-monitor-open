@@ -126,8 +126,16 @@ low_code:
 #   Synth: step slow                   Minor    message %M   expiry 30 min
 #   Synth: step back under threshold   Healthy  message %M   auto-clears "Synth: step slow"
 #
-# event_text is byte-stable across polls (no count, run id or time), so a
-# still-failing step matches its open event instead of opening a new one.
+# event_text never carries a count, run id or time. A step row's is
+# byte-stable across polls, so a still-failing step matches its open event
+# instead of opening a new one. The (whole run) row's also names the failed
+# run's likely cause (cause code, a fixed detail code, the host and the step):
+# byte-identical across runs with the same cause, it changes only when the
+# likely cause changes. Proven in the lab on 12.3 and 12.5 (2026-11-30): such
+# a change stays one event, whose count rises and whose message is replaced by
+# the newest text, and "step recovered" auto-clears it whatever text it
+# carries -- including a whole-run row that reads 1 because the run now fails
+# inside a named step while its text still names a cause.
 #
 # Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
 # evaluate alerts.

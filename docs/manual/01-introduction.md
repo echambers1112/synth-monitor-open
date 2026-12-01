@@ -25,10 +25,15 @@ went wrong.
 - It **keeps the evidence.** Every failure keeps a screenshot taken at the moment it
   failed, the error text, and (for signed-in Operators) a Playwright trace you can replay
   step by step.
+- It **names the likely cause.** A failed run is marked with where it most likely broke:
+  the name lookup, the connection, the certificate, an HTTP status, a script on the page,
+  an element that never appeared, a check, or the time limit. The failure page shows the
+  evidence for each layer, readable without opening the trace.
 - It **reports to Skylar One.** SL1 polls the monitor every five minutes, records every
   step as a metric, raises a Major event after two consecutive failures, and clears it
   automatically on the next pass. The event text names the test and step, and links
-  straight to the failing run.
+  straight to the failing run. The whole-run row's event text also names the likely
+  cause and the host it concerns.
 - It **watches itself.** If the monitor stops running a test on schedule, or cannot
   retrieve a test's credentials, SL1 hears about that separately. "The monitor is broken"
   is not reported as "your application is broken", and a silent monitor is not mistaken

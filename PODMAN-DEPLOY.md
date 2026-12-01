@@ -45,16 +45,22 @@ If anything is missing, ask for a fresh set — the tarball and the zip must com
 ## Prerequisites
 
 - Podman 4.1 or newer (for the native `podman compose` subcommand). Check with `podman --version`.
-- A Podman compose provider, at least **podman-compose 1.4.0** or **Docker Compose 2.22**.
-  `podman compose` delegates to whichever is installed. If it fails with "compose provider
-  not found", install one:
-  - `podman-compose` (Python): `dnf install podman-compose` (EPEL 9 ships 1.5.0) or
-    `pip install podman-compose`
-  - Docker Compose binary that Podman can delegate to
+- **Docker Compose 2.22 or newer as the compose provider.** `podman compose` hands the
+  work to a provider, and the one that runs `docker-compose.prebuilt.yml` is Docker
+  Compose, talking to Podman through Podman's API socket:
+  - install the `docker-compose` binary (Docker Compose v2, a single file from Docker's
+    releases) somewhere on your `PATH`, or point `PODMAN_COMPOSE_PROVIDER` at it;
+  - start Podman's socket: `systemctl --user enable --now podman.socket` (rootless) or
+    `sudo systemctl enable --now podman.socket` (rootful);
+  - if `podman compose` cannot reach Podman, export
+    `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) first.
 
-  Why the floor: `docker-compose.prebuilt.yml` uses the `!reset` tag to switch off the
-  build step, and older providers stop with *could not determine a constructor for the tag
-  '!reset'*. Check with `podman-compose --version` or `docker-compose version`.
+  Check with `podman compose version`: it must report *Docker Compose version v2.22* or
+  later. **podman-compose does not work** with this bundle today: every release that reads
+  the override's `!reset` tag (1.4.0 to 1.6.0, including EPEL 9's 1.5.0) then stops with
+  *argument of type 'ResetTag' is not a container or iterable*, and older ones refuse the
+  tag. If `podman compose version` names podman-compose, set `PODMAN_COMPOSE_PROVIDER` to
+  the `docker-compose` binary.
 - Enough disk space: ~2.4 GB for the loaded images (plus ~1.0 GB for the tarball itself while loading) and room for the `./data` volume.
 
 ## Step 1 — Load the images
@@ -71,11 +77,13 @@ Verify:
 podman images | grep scilo-synth-monitor
 ```
 
-You should see:
+You should see each image twice, under this release's version and under `latest` (the same image ID):
 
 ```
-scilo-synth-monitor-monitor   latest   ...   ~2.33 GB
-scilo-synth-monitor-nginx     latest   ...   ~62 MB
+scilo-synth-monitor-monitor   vX.Y.Z    ...   ~2.33 GB
+scilo-synth-monitor-monitor   latest    ...   ~2.33 GB
+scilo-synth-monitor-nginx     vX.Y.Z    ...   ~62 MB
+scilo-synth-monitor-nginx     latest    ...   ~62 MB
 ```
 
 ## Step 2 — Unzip the companion files and prepare the environment
@@ -118,7 +126,9 @@ If you have already hit the crash loop, the same two commands fix it — then `p
 podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d monitor nginx
 ```
 
-The `-f` flags chain the two files. The override tells compose to use the loaded images and clears the `build:` directive, so no build is attempted. Always name `monitor nginx`: the compose files also define two maintenance services, `debug` and `shell`, which the override keeps behind a profile so that even a bare `up -d` does not start them.
+The `-f` flags chain the two files. The override tells compose to use the loaded images and clears the `build:` directive, so no build is attempted. Always name `monitor nginx`: the compose files also define two maintenance services, `debug` and `shell`, which the base compose file keeps behind a profile so that even a bare `up -d` does not start them.
+
+The override names this release's images by version (`scilo-synth-monitor-monitor:vX.Y.Z`). Each bundle tags its images with its version as well as `:latest`, so releases you have loaded sit side by side, and `SYNTH_VERSION` chooses among them (see *Rolling back to the previous release* below).
 
 Verify the containers are running:
 
@@ -294,19 +304,17 @@ podman unshare chown -R 1000:1000 ./data
 
 Note: the monitor writes **failure screenshots** to `./data/screenshots/` (created automatically on the first failed run). If you are updating an existing deployment whose `./data` predates the screenshot feature, the `chown -R` above (or `chown 1000:1000` on the new subdirectory once it appears) ensures the container can write there. Screenshots are served at `https://<host>/api/runs/<run_id>/screenshot` and shown inline on each test's detail page; files are pruned automatically when their run ages out of retention.
 
-### "compose provider not found", or "could not determine a constructor for the tag '!reset'"
+### "compose provider not found", or podman-compose errors
 
-The first means no provider is installed; the second means the installed one is older
-than podman-compose 1.4.0 (see Prerequisites). Install or upgrade `podman-compose`:
-
-```bash
-pip install --user podman-compose
-```
-
-Or on Debian/Ubuntu:
+"compose provider not found" means no provider is installed. The other two mean `podman compose` is using
+podman-compose, which cannot read `docker-compose.prebuilt.yml` (see Prerequisites).
+Install Docker Compose 2.22 or newer, start Podman's socket, and point `podman compose` at
+it:
 
 ```bash
-sudo apt-get install podman-compose
+systemctl --user enable --now podman.socket
+export PODMAN_COMPOSE_PROVIDER=/path/to/docker-compose
+podman compose version     # must report Docker Compose version v2.22 or later
 ```
 
 ### Services won't start, logs mention missing `.env`
@@ -369,27 +377,76 @@ replaced with the new release's copies, which is why your own tests belong in a 
 your own.
 
 ```bash
-# 1. Verify, then load the new images (same :latest tags, so this replaces them)
+# 0. Only when upgrading FROM a bundle older than version tags, and BEFORE step 1:
+#    give the images your containers run now a version tag, so you can roll
+#    back to them. Use the version /api/health reports now, such as vX.Y.Z.
+#    Tag the running containers' images, not :latest, which an earlier load may
+#    already have moved. Later bundles tag themselves.
+MON=$(podman ps -q --filter label=com.docker.compose.service=monitor)
+NGX=$(podman ps -q --filter label=com.docker.compose.service=nginx)
+podman tag "$(podman inspect --format '{{.Image}}' "$MON")" scilo-synth-monitor-monitor:<version running now>
+podman tag "$(podman inspect --format '{{.Image}}' "$NGX")" scilo-synth-monitor-nginx:<version running now>
+# (If MON or NGX is empty or names two containers, as when a test stack also runs,
+#  find this stack's two containers with `podman ps` and use their names.)
+
+# 1. Verify, then load the new images. They arrive under their own version tag
+#    and move :latest; the images you run now keep theirs.
 sha256sum -c SHA256SUMS.txt
 gunzip -c scilo-synth-monitor-images.tar.gz | podman load
 
-# 2. Recreate the containers so they pick up the new image
+# 2. Recreate the containers from the new images. The new
+#    docker-compose.prebuilt.yml names them by version.
 podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx
 
 # 3. Confirm what is actually running
 curl -k https://localhost/api/health
 ```
 
-Step 3 is not optional. Every bundle tags its images `:latest`, so a container
-started from the old image keeps running happily after a load — `podman ps`
-shows it `Up` and nginx serves pages as normal. The **`version` field is the
-only thing that distinguishes them**; it must read the new release's version.
+Step 3 is not optional. A container started from the old image keeps running
+happily after a load: `podman ps` shows it `Up` and nginx serves pages as
+normal. The **`version` field** must read the new release's version.
 
-If it still reports the old version, the container was not recreated. `restart`
-alone is not enough — it restarts the existing container from its existing
-image. Use `--force-recreate` as above, or `down` then `up -d`.
+If it still reports the old version, the container was not recreated, the
+old `docker-compose.prebuilt.yml` is still in place (it names the old
+version), or `.env` still pins an older release from a rollback
+(`grep SYNTH_VERSION .env`: remove the line, then recreate). `restart` alone is not enough: it restarts the existing container
+from its existing image. Use `--force-recreate` as above, or `down` then `up -d`.
+
+**Stopping takes up to five and a half minutes.** On a stop or recreate the
+monitor stops starting runs and lets the runs in progress finish, for up to
+the watchdog's five minutes, so none is lost to the upgrade; the compose file
+gives it that long (`stop_grace_period`) before the runtime kills it. A run
+still going at the limit is stopped and shows as **Interrupted** on Activity,
+not counted against the application. To stop at once, give a shorter timeout
+(`podman compose ... stop -t 10 monitor`).
 
 Only `./tests` and `./data` carry your state, and neither is touched here.
+
+### Rolling back to the previous release
+
+Each release's images keep their version tag after a newer bundle is loaded,
+so going back is pinning the earlier tag in `.env` and recreating:
+
+```bash
+echo 'SYNTH_VERSION=<previous version>' >> .env
+podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx
+curl -k https://localhost/api/health    # version must read the previous version
+```
+
+Pin it in `.env`, not only on the command line. A `SYNTH_VERSION=...` prefix
+lasts for that one command: the next recreate (after an `.env` change, say)
+goes back to the release `docker-compose.prebuilt.yml` names, which is the
+newer one, and migrates the database again. Remove the line from `.env` when
+you take the next upgrade. If the release notes say the compose files changed,
+put back the copies you set aside before upgrading too.
+
+`podman images | grep scilo-synth-monitor` lists the versions you have
+loaded; remove one you no longer need with
+`podman image rm scilo-synth-monitor-monitor:<version> scilo-synth-monitor-nginx:<version>`.
+
+The image is the easy half. Whether the older image can read the database the
+newer one migrated is the hard half: see *Schema migration is one-way* above,
+the release notes, and the backup you took before upgrading.
 
 ### Running a test version alongside production
 
@@ -401,11 +458,19 @@ cp -r scilo-synth-monitor scilo-synth-monitor-test
 cd scilo-synth-monitor-test
 rm -rf data                     # do NOT share ./data with the running stack
 
+# The new build: load its images and unzip its files into the copy. Its
+# docker-compose.prebuilt.yml names its own release, so the copy runs it.
+gunzip -c <new release>/scilo-synth-monitor-images.tar.gz | podman load
+unzip -o <new release>/scilo-synth-monitor-deploy.zip -d .
+
 # Its own port: edit docker-compose.yml, change "443:443" to "8443:443"
 
 # Its own container names, via a distinct project name
 podman compose -p synth-test -f docker-compose.yml -f docker-compose.prebuilt.yml up -d monitor nginx
+curl -k https://localhost:8443/api/health   # version must read the new build's
 ```
+
+**If production runs a bundle older than version tags**, its `docker-compose.prebuilt.yml` names `:latest`, and loading the new build moves `:latest`: production's next recreate would silently run the new build and migrate its database. Before loading, tag production's images (step 0 of *Upgrading from an earlier bundle*) and pin them in production's `.env` with `SYNTH_VERSION=<version running now>`.
 
 Without `-p`, compose derives container names from the directory and the two stacks fight over them. Without a separate `./data`, the newer container upgrades the shared database and the older one is then running against a schema it does not recognise — with no warning from either.
 

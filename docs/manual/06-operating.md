@@ -2,21 +2,22 @@
 
 ## The web UI
 
-Open `https://<monitor>/ui`. Eight destinations sit in the left-hand navigation:
+Open `https://<monitor>/ui`. Nine destinations sit in the left-hand navigation:
 
 | Destination | Answers |
 |---|---|
 | **Overview** | *How is everything doing?* Every test as a tile, broken ones first, with the last six hours of durations. Refreshes itself every minute |
 | **Tests** | The full inventory: every test with its schedule, a twelve-run trend strip and its last result. Admins add tests here, each starting as a draft |
-| **Failures** | What is broken across all tests: the error, the failure screenshot and, for Operators, trace downloads |
+| **Failures** | What is broken across all tests: each failure's likely cause, the error, the failure screenshot and, for Operators, trace downloads. Click a cause to see only the failures that share it |
 | **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks and monitor problems |
 | **SLOs** | *Is each service keeping its promise this period?* Every SLO with its objectives, error budget left, burn rates and coverage, at-risk ones first, and the monthly report. Admins create and edit them here ([SLOs and error budgets](#slos-and-error-budgets)) |
+| **Endpoints** | *Will a certificate lapse, or a name stop resolving?* Every host the tests reach, and every one an Admin added, with its certificate and DNS state, worst first. Admins add endpoints and set the trusted CAs here ([Endpoint checks](#endpoint-checks)) |
 | **Users** | Who can do what: accounts, temporary passwords, disable and enable, roles. Admin only |
 | **Performance targets** | The deployment's default T, Apdex target and window, and every test's effective values. Admin only |
-| **Deployment** | What this monitor is configured to do, and whether each part works: the identity source and its break-glass Admins, the vault, credential scoping, the public URL, the build |
+| **Deployment** | What this monitor is configured to do, and whether each part works: the identity source and its break-glass Admins, the vault, credential scoping, the public URL, endpoint checks, the build |
 
-Opening a test gives seven tabs: **Runs**, **Steps**, **Failures**, **Source**,
-**Performance**, **Schedule** and **Skylar One**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
+Opening a test gives eight tabs: **Runs**, **Steps**, **Failures**, **Source**,
+**Performance**, **Schedule**, **Skylar One** and **Endpoints**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
 
 **The group selector** in the top bar filters every view to one group. It lives in the URL
 (`?group=expenses`), so a filtered view can be shared. A group that no longer exists shows
@@ -33,10 +34,12 @@ The status is written on the tile as well as shown by its colour.
   test on an hourly schedule shows a few points with gaps between them, which is expected.
 - **Avg (passed)** is the average duration of the passed runs in those six hours. Failed
   runs are left out because they are usually timeouts, which would inflate it.
-- **A red tile names the step that failed**, the innermost one when steps are nested. It
-  never shows the error text: open the tile, which lands on the test's **Performance** tab,
-  and switch to **Failures** for that. *Failed outside a named step* means
-  the run broke before its first step or in setup.
+- **A red tile names the likely cause and the step that failed**, the innermost one when
+  steps are nested: *HTTP 503 at Open survey*, *DNS at Log in*. The cause is a short fixed
+  label, never the error text: open the tile, which lands on the test's **Performance**
+  tab, and switch to **Failures** for that. A run stored without a cause keeps
+  *Failed at: Open survey*. *Outside a named step* means the run broke before its first
+  step or in setup.
 - **No runs in the last 6 hours** means exactly that. Check the schedule on **Tests**.
 - **Worst vital** appears on an Up tile whose Apdex score is below its target: the page
   vital furthest past its *good* line over the scoring window, and the step it was on
@@ -69,6 +72,7 @@ single status cannot:
 |---|---|---|
 | Add a test | **Tests › Add a test from a spec file** (upload), or **Start a draft** beside a file in `tests/`. The draft's checklist takes it through its name, its values and a passing test run to **Go live**; nothing is scheduled before that. Drafts are listed at the top of **Tests** until they go live or are deleted ([Chapter 5](05-playwright-and-writing-tests.md#getting-a-test-onto-the-monitor)) | Admin |
 | Change a test's settings | Test page › **Schedule** tab › *Settings*, for a test that went live from a draft. Each change is checked first: it cannot leave a variable without a value or change the name Playwright reports | Admin |
+| Rename a test | Test page header › **Rename**. History, schedule, SLOs, values and step thresholds follow the test, and the old name keeps reaching it until another test takes it ([Renaming a test](#renaming-a-test)) | Admin |
 | Run a test now | Test page › **Run now**. Refused while that test is already running; never queued | Operator |
 | Pause or resume a test | Test page › enable toggle. Pausing stops the schedule; *Run now* still works | Operator |
 | Change a schedule | Test page › **Schedule** tab: nine intervals from 5 minutes to 12 hours, or *Manual only*, or a raw cron expression under **Advanced**. Takes effect within 60 seconds | Admin |
@@ -79,7 +83,7 @@ single status cannot:
 | Set an SLO for a service | **SLOs › New SLO**: name, owner, key transactions, objectives and period ([SLOs and error budgets](#slos-and-error-budgets)) | Admin |
 | Export a month's SLO report | **SLOs › Monthly report**: a printable page or CSV | Viewer |
 | Export history | `GET /api/tests/<name>/export.csv` | Viewer |
-| Delete a test | `DELETE /api/tests/<name>`: removes its runs, screenshots and traces, a waiting code change and its kept versions, and its uploaded spec file unless another test or draft uses it. A `tests/` file is never removed: delete it on the host. There is no undo, so export first (the delete panel offers the history and the spec) | Admin |
+| Delete a test | `DELETE /api/tests/<name>`: removes its runs, screenshots and traces, a waiting code change and its kept versions, and its uploaded spec file unless another test or draft uses it. A `tests/` file is never removed: delete it on the host. There is no undo, so export first (the delete panel offers the history and the spec). An old name reaches a renamed test, so `DELETE` by an old name deletes the renamed test: check the name the panel shows | Admin |
 | Edit a live test's code | Test page › **Source** tab › **Edit**, then **Save and test**. The change waits for a test run and goes live when it passes; the test keeps running its current code until then ([Chapter 5](05-playwright-and-writing-tests.md#editing-a-live-tests-code)) | Admin |
 | Deal with a failed test run of a change | **Source** tab: read the run's error and screenshot, then edit again, **Run the test again**, **Discard the change**, or **Accept and go live** with a one-line reason | Admin |
 | See or restore an earlier version | **Source** tab › *Versions*: every tier sees who saved each version and when; the code of a version other than the live one is shown to Admins only. **Restore into the editor** loads it for a save, which goes through a test run like any edit | Viewer (list), Admin (code, restore) |
@@ -89,6 +93,30 @@ Schedules are shown in plain language ("Every 10 minutes", "Weekdays at 09:00"),
 cron expression beside them. The UI never rewrites a schedule it did not set: an unusual
 expression shows as itself, with a note, so saving an unrelated change cannot silently slow
 a monitor.
+
+### Renaming a test
+
+A test's name is how people and SL1 know it, and an Admin can change it: **Rename** in the
+test page's header, or `PATCH /api/tests/<name>/name` with `{"name": "…"}`. The test
+keeps its identity, so everything follows it at once: its run history, attempts and change
+history, its SLO membership, stored values, schedule, placement and step thresholds. Its
+spec file and the title Playwright reports are unchanged, so its code needs no edit.
+
+- **The old name keeps working.** Bookmarks and links to `/ui/tests/<old name>` redirect
+  to the new address, API calls by the old name act on the renamed test, and SL1 can keep
+  asking for it by the old name. The test's header lists its old names. An old name stays
+  the test's until another test takes it, and then belongs to the new test.
+- **Refused:** a name over 128 characters or holding `&`, `#`, `%` or `+` (SL1 cannot use
+  it), `(deployment)`, another test's name, or a name a draft has chosen.
+- **Warned, not refused:** a name that is also a group (SL1 asks for a group first, so a
+  device of that name would collect the group), and an old name SL1 asked for in the last
+  day (a device still named after it will collect this test instead). Creating a test, by
+  draft, API or seed, warns about the second too.
+- **SL1** renames the test's device in place with PowerPack v0.10, when the device's
+  Preserve Hostname setting is off (SL1 turns it on for discovered devices). See
+  [Renaming a test](04-connecting-skylar-one.md#renaming-a-test) in Chapter 4.
+- **Seed** skips a definition whose file now belongs to a renamed test, with a warning:
+  rename the definition to match, or it would re-create the old name.
 
 ### Performance targets
 
@@ -285,10 +313,49 @@ month, so a rolling SLO's row carries that month's own figures. Each row holds t
 owner, objectives and actuals, budget left, coverage and whether it was flagged, its state,
 its key transactions and the definition changes that recomputed that month. The group selector narrows it as it does the list.
 
+## Endpoint checks
+
+The monitor checks the **certificate** and the **DNS** of every endpoint it knows of, on
+each endpoint's own schedule (every 15 minutes unless an Admin changes it), beside the test
+runs. **A check never fails a test**, and no test result, Apdex score or SLO figure changes
+because of one. The full reference, every state included, is
+[Endpoint checks reference](../reference/endpoint-checks.md).
+
+- **Where endpoints come from.** Each `https` host a scheduled run or Run now reaches
+  through the monitor's fixture is found by itself. An Admin adds any other host, port and
+  protocol (direct TLS, or SMTP, LDAP, IMAP, POP3, PostgreSQL, FTP or XMPP with STARTTLS)
+  with **Endpoints › Add endpoint**. A host reached from a browser context the spec makes
+  itself, through `page.request`, or by a spec that does not import the monitor's fixture
+  is never found; add it.
+- **Reading them.** **Endpoints** lists every endpoint worst first. An endpoint's page shows
+  the chain as served, DNS by location and resolver, the tests that reach it, its changes
+  and exactly what Skylar One receives. A test's **Endpoints** tab lists what that test
+  reaches. DNS is **the monitor's own resolver view**, not what the browser saw.
+- **Internal certificates.** An internal certificate reads *Untrusted* or *Self-signed*
+  until an Admin adds its CA under **Endpoint settings › Trusted private CAs** on the
+  Endpoints page, or presses **Accept this certificate** on the endpoint's page. An
+  acceptance is pinned to that certificate: a new one has to be accepted again.
+- **Backup resolvers** are internal resolvers asked only when the main lookup fails. On
+  all-in-one they are set under **Endpoint settings** on the Endpoints page; on a control
+  plane per location, with **Set backup resolvers** under **Locations** on the Deployment
+  page (or `PATCH /api/locations/:id`); an endpoint can override them on its edit page.
+- **Retirement.** A found endpoint no test has reached for 7 days of the monitor running
+  retires: it is no longer checked or sent to Skylar One. **Keep as an added endpoint** on
+  its page stops that.
+- **Skylar One.** Each endpoint becomes its own device with PowerPack v0.10:
+  [Chapter 4 › Endpoint devices](04-connecting-skylar-one.md#endpoint-devices).
+
+The Deployment page's **Endpoint checks** row counts endpoints by severity and lists the
+trusted CAs and every location's backup resolvers. It reads *off* until the first
+endpoint exists, and warns when a location has no worker that checks endpoints or an
+endpoint's name is too long for Skylar One.
+
 ## Failures, screenshots and traces
 
 When a test fails, the **Failures** views and the run page show:
 
+- **The likely cause**, on the run page, each **Failures** card and the test's **Runs**
+  tab (see [The likely cause](#the-likely-cause) below).
 - **The error.** This is a bounded summary: the assertion, what was expected and what was
   received, without the full call log. The complete original text is kept and expandable.
 - **The failure screenshot**, taken by the browser at the moment of failure.
@@ -310,7 +377,68 @@ arrive. A trace is about 0.5–1 MB.
 > redacted. That is why downloading needs an Operator: a Viewer sees the button disabled,
 > with a note saying who can download it.
 
-The link in an SL1 event (`…/latest-failure`) always lands on the test's newest failed run.
+The link in an SL1 event (`…/latest-failure`) always lands on the test's newest failed run
+that was not a monitor problem, an interrupted run included: the run the event describes.
+
+### The likely cause
+
+Every failed run that is not a monitor problem is given one likely cause when it is
+stored: the earliest layer that broke, in the order a request crosses them. It is decided
+once and never revised.
+
+| Cause | Reads | Detail |
+|---|---|---|
+| `dns` | The name lookup failed | `ERR_NAME_NOT_RESOLVED`, `ENOTFOUND`, … |
+| `connect` | The connection failed | `ERR_CONNECTION_REFUSED`, `ECONNRESET`, … |
+| `tls` | The certificate was rejected | `ERR_CERT_…`, `ERR_SSL_…`, or Node's certificate code |
+| `http_status` | The server answered with an error status | The status, such as `503` |
+| `js_error` | A script on the site's own page threw an error | The error class, such as `TypeError` |
+| `element_not_found` | An element never appeared | Which time limit ran out |
+| `assertion` | A check on the page failed | None |
+| `timeout` | The test's time limit ran out | Which time limit ran out |
+| `unknown` | No known cause | None |
+
+Only the site's own evidence can be the cause: the page's own document (whatever its
+domain), script, fetch and XHR requests in the failing step to the site's own hosts (the
+same registered domain as a page the test opened or an API it called), and every call an
+API test makes. A failing advert or analytics request is shown, never blamed. A script
+error is the cause only when one of the site's own scripts threw in the failing step and
+an element then never appeared. The cause is read from the first lines of Playwright's
+error and from what the browser reported, never from text the page showed. A locator
+that never appears is *element not found* whichever time limit ran out.
+
+The run page shows the cause in one line, *Likely cause: the name lookup failed on
+shop.example.com (ERR_NAME_NOT_RESOLVED), in the step "Open page"*, and under it the
+**ladder**: every layer in order with its state in words and the evidence it rests on.
+
+| State | Means |
+|---|---|
+| **passed** | The run got past this layer, with evidence |
+| **failed, the likely cause** | The first layer that broke |
+| **failed, as a consequence** | It broke too, because of an earlier layer |
+| **not reached** | After the cause, and did not itself fail |
+| **not checked** | The monitor never saw this layer: TLS on plain `http` or with HTTPS errors ignored, or no evidence recorded |
+
+An API test's ladder has no *Page scripts* or *Page element* layer. Below the ladder,
+**Also seen** lists the other failures in the failing step that are not the cause (a
+failed request, an error response, a failed API call, a script or console error), each
+marked *own site* or *third party*. At most 20 are listed, and the rest are counted.
+
+A failed run stored without a cause reads **not recorded**: it ran before the monitor
+recorded causes, on a worker that does not record them, or its classification failed. None is guessed after the
+fact. An interrupted run reads **interrupted** and has none. Every tier sees the same
+section.
+
+On the **Failures** page each card carries its cause as a chip; clicking it shows only
+the failures with that cause (`?cause=dns`, or `?cause=not_recorded`), keeping the group.
+An unknown value shows every failure with a notice, as an unknown group does.
+
+The cause is evidence, not a verdict on the run: it never changes availability, Apdex or
+SLO figures. The whole-run row sends it to SL1
+([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)), and the share of failures
+it explains is one query ([Chapter 8 › Explained failures](08-reference.md#explained-failures)).
+The browser evidence comes from the monitor's fixture: a spec that imports `test` from
+`@playwright/test` gets a cause from the error text alone.
 
 ### Monitor problems
 
@@ -342,7 +470,8 @@ than failure red. It is kept out of everything that judges the application:
 - SL1 keeps reporting the test's last application result, so no step goes failed and
   `consecutive_failures` neither counts it nor resets;
 - Overview, the Tests page and their trends keep showing the last application result;
-- no trace is kept for it.
+- no trace is kept for it;
+- no likely cause: it keeps its *Monitor problem* label instead.
 
 The person who runs the monitor hears about it through tester health instead. A test
 with a monitor problem in the last hour reports **`monitor_failure`** on
@@ -463,6 +592,16 @@ container has none. The shipped `pids_limit: 1024` gives 9. Set `MAX_CONCURRENT_
 if it is more than the limits hold. The per-run figures are estimates from one client
 measurement, so treat the derived number as a starting point.
 
+An **API test** ([Chapter 5](05-playwright-and-writing-tests.md#api-tests)) starts no
+browser, so it costs much less. Measured side by side on one host, with each run's whole
+process tree sampled every 50 ms, the shipped API example peaked at about 22 tasks,
+315 MB and 1 CPU-second, and the shipped browser example at about 86 tasks, 735 MB and
+1.8 CPU-seconds. No Chromium process appeared during the API runs, and five of each at
+once cost about five times one. (Summed process memory counts shared pages more than
+once, so treat the two figures as a comparison rather than as limits.) The cap still
+counts an API run as one full place, so a monitor running mostly API tests has headroom
+the derived cap does not use; raise `MAX_CONCURRENT_RUNS` if you need it.
+
 The **Deployment** page's *Concurrent runs* row shows the cap, where it came from, how many
 runs are going and waiting now, and how many scheduled runs were skipped in the last day.
 
@@ -544,9 +683,9 @@ with every reason listed.
 ### Enrolling a worker
 
 1. On the control plane's **Deployment** page, an Admin issues a **join token** for the
-   location the worker runs at: a location, and optionally a zone. They become the labels
-   `location=<value>` and `zone=<value>`, which every worker enrolled with the token keeps.
-   The token is shown once. The page also shows the fingerprint of the control plane's
+   location the worker runs at, picked from the locations listed there (see
+   [Locations](#locations)). Its labels are that location's keys, which every worker
+   enrolled with the token keeps. The token is shown once. The page also shows the fingerprint of the control plane's
    certificate, or the `openssl` command for reading it.
 2. Start the worker with these variables, plus the credential variables its tests read
    (and the `VAULT_*` settings if its tests fetch credentials from CyberArk):
@@ -583,6 +722,24 @@ worker can run is **unplaceable**: nothing runs it, nothing is recorded as a fai
 the Deployment page's *Placement* row lists it with the reason. Tests are spread over the
 eligible workers by how many each holds. A test moves from one connected worker to another
 only after its run in flight has ended and its results are delivered.
+
+### Locations
+
+On a control plane, a **location** is a geo location and, optionally, a network there,
+such as *Frankfurt* or *Frankfurt / DMZ*. Admins manage them on the **Deployment** page:
+
+- **Create** a new geo (with a network, or without), or a network at an existing geo.
+- **Rename** a geo (every network there shows the new name) or a network. A location cannot
+  be deleted.
+
+Each location has a fixed key, which is what join tokens, workers, tests and placements
+carry. A rename changes only the name shown everywhere, so no worker re-enrolls and no
+test moves. A test runs at one network, or at **any network** at a geo. The join-token
+form and the test's location editor offer only locations that exist; the API refuses a key
+no location has.
+
+The upgrade that adds locations creates one for each location and zone already in use,
+named after its own value. Rename them to something readable afterwards.
 
 ### Run now, test runs and change trials
 
@@ -623,9 +780,11 @@ whichever comes first; to get a second copy, ask again. Two other answers end th
 
 On a control plane the Deployment page adds a *Workers* row, a *Placement* row (with the
 default location and every unplaceable test) and a **Worker status** table, visible to
-every signed-in user: each worker's name, state, labels, how many tests it holds, how many
+every signed-in user: each worker's name, state, location, how many tests it holds, how many
 it still holds results for, the credential names it reported (and `vault client`), and its
-last report.
+last report. Its *Endpoint checks* row lists every location's backup resolvers and warns,
+under *Not checked at*, about each location where an endpoint is due a check and no present
+worker checks endpoints (a worker on an older release, or none there).
 
 | State | Meaning |
 |---|---|
@@ -637,7 +796,7 @@ last report.
 | departed | Shut down on purpose and released its tests |
 | revoked | Revoked by an Admin |
 
-Admins also see the join-token form, the tokens issued, and the enrolled workers with a
+Admins also see the locations ([Locations](#locations)), the join-token form, the tokens issued, and the enrolled workers with a
 **Revoke** button.
 
 Tester health (`/api/monitor/status`) has six more details on a control plane. None
@@ -768,8 +927,9 @@ spec files or know your planned workers, so run the pre-flight as well.
 
 | Data | Kept for |
 |---|---|
-| Runs, steps, HTTP errors, page loads (Web Vitals), screenshots | 30 days. Page loads go with their run |
+| Runs (with their likely cause), steps, HTTP errors, failed requests, page and console errors, page loads (Web Vitals), screenshots | 30 days. Page loads, failed requests and page errors go with their run |
 | Scheduler activity log | 90 days |
+| Endpoints | The latest check only, per endpoint and location, and the newest 50 certificate and DNS changes per endpoint. A found endpoint retires after 7 days unreached |
 | Hourly run counts (the Performance tab's history) and availability counts (SLOs) | 400 days. Deleted with their test |
 | SLO definitions and their history | Until deleted. An SLO's history outlives it |
 | Traces | At most two per test (see above) |
@@ -799,7 +959,10 @@ Two things to know about backups:
   works again in its old form. Review **Users** after a restore.
 
 Run **one monitor per database**. Two processes on one `./data` would both run the
-scheduler, and the setup code lives in one process's memory.
+scheduler, and the setup code lives in one process's memory. Before this release, an `up`
+that named no service also started `debug`, a second one; now it starts only `monitor` and
+`nginx`. If `docker compose ps` lists a `debug` container you did not mean to run, remove it
+with `docker compose rm -sf debug`.
 
 ## Upgrading
 
@@ -808,10 +971,18 @@ scheduler, and the setup code lives in one process's memory.
    - **Docker, from the repository:** `git pull`, then `docker compose up -d --build monitor nginx`.
    - **Podman bundle:** follow
      [Upgrading from an earlier bundle](../../PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle):
-     verify, load the new images, unzip the new companion files, then
+     on the first upgrade from a bundle older than version tags, tag the images your
+     containers run now (its step 0, before loading), then verify, load the new images,
+     unzip the new companion files, and
      `podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx`.
-     `restart` is not enough: every bundle tags its images `:latest`, so only a recreate
-     picks up the new one.
+     `restart` is not enough: it restarts the old container from the old image, so only a
+     recreate picks up the new one. Each bundle tags its images with its version, and
+     [rolling back](../../PODMAN-DEPLOY.md#rolling-back-to-the-previous-release) is pinning
+     the earlier tag with `SYNTH_VERSION` in `.env`.
+
+   The stop takes up to five and a half minutes: the monitor lets runs in progress finish
+   first (up to the watchdog's five minutes), so an upgrade loses none. A run still going at
+   the limit shows as **Interrupted** on Activity and is not counted.
 3. Check `curl -k https://<monitor>/api/health` reports the **new `version`**. Database
    migrations run automatically at start-up, and `schema_version` shows the result.
 4. Read the release notes for anything SL1-side. Payload changes so far have been additive,
@@ -841,6 +1012,70 @@ separate from any monitor database. Upgrade a control plane before its workers: 
 its own worker protocol version and the one before it. To split a monitor after upgrading, see
 [Converting an all-in-one monitor](#converting-an-all-in-one-monitor).
 
+**Renaming and locations (schema 29 and 30).** This release makes test names renameable
+(schema 29) and locations managed (schema 30). The upgrade keeps every existing test's name
+as its fixed key, so its SL1 step indexes and devices are unchanged; tests created
+afterwards get a key of their own. It creates a location for each location already in use
+and rewrites no label. On a split deployment, **upgrade the control plane before its
+workers**: workers move to worker protocol 2, which an older control plane refuses. A
+control plane on this release keeps serving workers still on protocol 1 during the rolling
+upgrade; it never gives one of them two tests whose specs report the same title, and such a
+test waits, unplaceable, for an upgraded worker. To keep SL1 devices through renames,
+install PowerPack v0.10 ([Chapter 4](04-connecting-skylar-one.md#renaming-a-test)); it is
+safe to install before upgrading the monitor.
+
+**Endpoint checks (schema 31).** This release adds endpoint checks. The upgrade creates
+their tables empty, with no backfill, and **checks start at once**: from the first
+scheduled run or Run now after the upgrade, every `https` host a test reaches becomes an
+endpoint, checked every 15 minutes. Read these before upgrading:
+
+- **New outbound traffic.** Each check makes a DNS lookup and opens a TLS handshake, or a
+  protocol greeting and its upgrade, to the endpoint's host and port. Hosts the tests
+  reach are already allowed; an endpoint an Admin adds on another port may need an egress
+  rule from the monitor, or on a control plane from the worker at that location.
+- **The Edge starter lost its certificate steps.** *Skylar One Edge* now has two steps,
+  *Origin responds* and *Reaches the SL1 login page*. Its SL1's certificate is now an
+  endpoint like any other, but one the monitor does not find by itself: Edge takes its URL
+  from `SL1_URL`, and a host that contains a declared value is never recorded. **Add the
+  SL1's host on the Endpoints page after upgrading.** A deployment whose Edge target has a
+  self-signed or private-CA certificate reads *Self-signed* or *Untrusted* on that endpoint from the first check:
+  after upgrading, an Admin accepts the certificate on the endpoint's page or adds the CA
+  under **Endpoint settings**. `SL1_ALLOW_SELF_SIGNED` no longer changes anything.
+  SL1 history for the two removed steps stops.
+- **Workers.** On a split deployment, upgrade the control plane before its workers, as
+  always. A worker on this release checks the endpoints at its location; an older worker
+  checks none, and the Deployment page lists its location as not checked. A worker on this
+  release under an older control plane is given nothing to check. A worker's own state
+  (`worker/state.db`) moves to version 4.
+- **Skylar One** gains a device per endpoint once PowerPack v0.10 is installed, and
+  keeps a retired endpoint's device until its vanish timeouts are set
+  ([Chapter 4](04-connecting-skylar-one.md#endpoint-devices)).
+
+Rolling back a monitor or control plane below schema 31 needs nothing: the older build
+ignores the endpoint tables and settings, checks nothing, and its reporter records no
+hosts. Endpoint devices in SL1 then collect nothing. A **worker** rolled back to an older
+image refuses to start on its version-4 state, because a build reads only the state
+versions it knows.
+
+**The likely cause (schema 32).** This release gives each failed run a likely cause and
+records failed requests and page errors on every run. The upgrade adds the columns and
+tables empty, with no backfill: failures stored before it read *not recorded*, and none is
+classified after the fact. Read these before upgrading:
+
+- **The whole-run event text changes.** From the first failed run after the upgrade, the
+  `(whole run)` row's `event_text` names the cause, its detail code and its host
+  ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)); step rows are
+  unchanged. Whether Skylar One folds a changed message into an open *transaction failed*
+  event, and still clears it on recovery, is still to be proven in the lab.
+- **A host can reach an unauthenticated route.** The host a failed run was trying to reach
+  is now readable on `/api/results/latest` ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
+- **Workers.** Upgrade the control plane before its workers, as always. A worker one
+  release behind sends no cause, so its failures read *not recorded* until it is upgraded.
+
+Rolling back below schema 32 needs nothing: the older build ignores the cause columns and
+the evidence tables, its reporter records neither, and the whole-run event text reads as
+it did before.
+
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops
 reaching SL1.
@@ -864,6 +1099,14 @@ ignores the run-identity columns and the record of what was stored, and its repo
 results straight to the database again, so nothing is lost while it runs. It never reads
 `data/outbox/`. Delete that folder by hand: a run still waiting in it is never stored, and a
 failure trace waiting there is an unredacted file nothing will clean up.
+
+**Rolling back below schema 29** (the release that made tests renameable): the older build
+ignores old names, test keys and locations, and files results under the title the spec
+reports. **Before rolling back, rename every renamed test back to its original name** (the
+title its spec reports). Otherwise its new runs are filed under that title, a name no test
+has, and do not appear in its history. A test created on this release keeps working, but
+its SL1 step indexes change to its name, so its SL1 history restarts. Locations are simply
+ignored: the labels they are keyed by were never changed.
 
 **Rolling back below schema 26** (the release that added roles): the older build ignores
 the worker and placement tables and the labels on tests, which hold nothing unless the

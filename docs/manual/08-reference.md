@@ -46,7 +46,6 @@ worker's own cap; a control plane runs no test.
 |---|---|---|
 | `SL1_URL` | Login Page, Edge, Journey | Base URL of the SL1 UI |
 | `SL1_USER`, `SL1_PASSWORD` | Journey | A **local** SL1 account (not SSO) |
-| `SL1_ALLOW_SELF_SIGNED` | Edge | `true` lets the chain step pass for a deliberately self-signed SL1. A missing intermediate still fails |
 
 Your own tests' variables can have any name. A test receives only the names in its
 `env_scope`.
@@ -72,7 +71,7 @@ of each test in the group, plus one whole-run row per test.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `step_name` | string | The SL1 index: `{test}__{step}`, lower-case, with runs of other characters collapsed to `_` |
+| `step_name` | string | The SL1 index: `{test}__{step}`, lower-case, with runs of other characters collapsed to `_`. `{test}` is the test's fixed key, not its current name: the name for a test that existed before renaming was added, `test-<id>` for one created since, so a rename never changes an index |
 | `display_name` | string | `Test > Step` |
 | `test_name` | string | The test |
 | `run_id` | number | The run this row comes from. Screenshot: `/api/runs/{run_id}/screenshot` |
@@ -83,27 +82,36 @@ of each test in the group, plus one whole-run row per test.
 | `last_run` | string | When the run started (ISO 8601, UTC) |
 | `consecutive_failures` | number | Runs in a row this **test** has not passed. Same on every row of the test |
 | `failure_url` | string or null | `<SYNTH_PUBLIC_URL>/ui/tests/<test>/latest-failure`. Null without a public URL |
-| `event_text` | string | `display_name`, plus ` - <failure_url>` when configured. Byte-stable across polls, at most 240 characters |
+| `event_text` | string | `display_name`, plus ` - <failure_url>` when configured. On the whole-run row of a failed run with a stored likely cause, the cause follows the name: `<test> > (whole run) - <cause> <detail> on <host> at <step> - <failure_url>`, where `<step>` is the innermost failed step, with no detail or host part when there is none and *outside a named step* when no step failed. Step rows never carry it. No count, run id, time or error text, so a step row's text is byte-stable across polls and a whole-run row's changes only when the cause, its detail, its host or its step changes. At most 240 characters: over that the step is cut first, then the host, then the name; the cause code, its detail and the link are never cut |
 | `transaction_status` | number | **Whole-run row only.** `1` when the latest run itself passed, else `0`. The run's own status, unlike `status`, which stays `1` when a step already shows the failure |
 | `apdex` | number or null | **Whole-run row only.** The rolling Apdex score, 0 to 1, stored with the test's newest scored scheduled run. Null until an Admin sets performance defaults, and for a test that has no scored run yet |
 | `apdex_target` | number or null | **Whole-run row only.** The target that score was judged against. Null together with `apdex`. T is never sent |
 | `runs_below_target` | number | **Whole-run row only.** How many of the newest scored runs in a row scored below their own target. `0` when unscored |
-| `performance_event_text` | string | **Whole-run row only.** `display_name`, plus ` - <SYNTH_PUBLIC_URL>/ui/tests/<test>/performance` when configured. Byte-stable like `event_text` |
+| `performance_event_text` | string | **Whole-run row only.** `display_name`, plus ` - <SYNTH_PUBLIC_URL>/ui/tests/<test>/performance` when configured. Never carries the likely cause, so it is byte-stable on every poll |
 | `vitals_over_threshold` | number or null | **Whole-run row only.** How many of the newest scheduled runs in a row, within the window N, had some step's page vital above its *poor* line. Null unless an Admin switched on the test's vitals alert. Independent of Apdex scoring |
 
 Step rows never carry the six whole-run fields, not even as null, so a Dynamic
 Application selects whole-run rows by the presence of `transaction_status`. The
 Transactions application does exactly that.
 
+The likely cause codes in `event_text` are `dns`, `connect`, `tls`, `http_status`,
+`js_error`, `element_not_found`, `assertion`, `timeout` and `unknown`. A detail code is a
+browser or Node network code (`ERR_NAME_NOT_RESOLVED`, `ECONNREFUSED`, `ERR_CERT_…`), an
+HTTP status (`503`), a script error class (`TypeError`), or which limit ran out
+(`TEST_TIMEOUT`, `ACTION_TIMEOUT`, `EXPECT_TIMEOUT`); `assertion` and `unknown` carry none.
+The host appears only as a plain name: never an IP address, port, path or query.
+
 Top level: `container_id`, `group` (the canonical group actually used),
 `polled_at`, and `seconds_since_last_run` (null if the group has never run).
 
 Group matching: an exact name wins. Otherwise both sides are lower-cased, with runs of
-non-alphanumerics turned into `-`, and the **single** matching group is used. No match,
-or two matches, returns no steps.
+non-alphanumerics turned into `-`, and the **single** matching group is used. With no
+group, the value is tried the same way as a test's name, and then as a renamed test's old
+name. No match, or two matches, returns no steps.
 
 `GET /api/monitor/status` (no sign-in, no group) returns one entry per test:
-`test_name`, `monitor_state` (`ok` · `stale` · `vault_unreachable` ·
+`test_name`, `test_key` (the test's fixed key, as in `step_name`; discovery identifies
+each test device by it from PowerPack v0.10), `monitor_state` (`ok` · `stale` · `vault_unreachable` ·
 `vault_cert_expiring` · `near_capacity` · `monitor_failure`), `detail` (`running_to_schedule` ·
 `never_run` · `manual_only` · `disabled` · `unknown_schedule` · `overdue` · `vault_fetch_failed` ·
 `cert_expires_soon` · `skipped_at_capacity` · `browser_launch_failed` · `browser_crashed` ·
@@ -143,10 +151,12 @@ definition change, kept after its SLO is deleted) and `run_availability_counts` 
 and hour: scheduled attempts, passed and failed; 400 days, deleted with the test). No SLO
 figure is stored: each is computed from the counts when it is read.
 
-## PowerPack contents (v0.9.1)
+## PowerPack contents (v0.10)
 
-v0.9.1 is the current file, with the same content as v0.9. It contains everything in the three tables below: what v0.6 and
-v0.7 added, then discovery (v0.8), then SLO devices (v0.9).
+v0.10 is the current file. It contains everything in the tables below: what v0.6 and
+v0.7 added, then discovery (v0.8), then SLO devices (v0.9), then endpoint devices and
+discovery by the test's fixed key (v0.10). v0.9.1 had the same content as v0.9, built on
+SL1 12.3.
 
 | Type | Name | Notes |
 |---|---|---|
@@ -178,6 +188,51 @@ v0.9 adds SLO devices, and changes nothing above:
 | Alerts | 4 | Burning fast (both burn rates ≥ K and bad runs in the long window ≥ M) / burn rate back to normal · budget exhausted (budget left ≤ 0) / budget restored |
 | Event policies | Synth SLO: burning fast (Major) · Synth SLO: burn rate back to normal (Healthy) · Synth SLO: budget exhausted (Critical) · Synth SLO: budget restored (Healthy) | Each Healthy policy auto-clears its pair. The Major and Critical expire after 30 minutes |
 
+v0.10 adds endpoint devices and identifies test devices by the test's fixed key, and
+changes nothing else above. It is built on SL1 12.3.1, so it installs on 12.3 and 12.5:
+
+| Type | Name | Notes |
+|---|---|---|
+| Dynamic Application | Synth Monitor: Endpoint Discovery | Snippet Configuration, 15 min, on the root device. Objects: Endpoint Name (Device Name), Endpoint ID (Unique Identifier, the endpoint's SL1 name). Definition: [`sl1-endpoint-discovery-app.yml`](../sl1-endpoint-discovery-app.yml) |
+| Dynamic Application | Synth Monitor: Endpoint | Snippet Performance, 5 min, on each endpoint device. Gauges: Days Remaining, Lifetime Left (%), Days Since Change, Lookup Time (ms), Minutes Since Check, Check Interval (min), Tests Using, Ignores HTTPS Errors. Labels: Certificate State, Certificate Detail, Expiring Certificate, Issuer, Fingerprint, DNS State. Definition: [`sl1-endpoint-app.yml`](../sl1-endpoint-app.yml) |
+| Device class | Synthetic Monitor \| Endpoint | One per endpoint, aligned *Synth Monitor: Endpoint*. *Synthetic Monitor \| Monitor* also aligns *Endpoint Discovery* |
+| Thresholds | Minor expiry days (30) · Minor lifetime percent (33) · Major expiry days (14) · Major lifetime percent (20) · Critical expiry days (7) · Slow lookup ms (500) · Missed intervals (3) | On *Synth Monitor: Endpoint*. Integer, overridable per device |
+| Alerts | 14 | Certificate expiring Minor / Major / Critical (exclusive bands) / back to normal · certificate problem / cleared · name not found / found again · DNS lookup failing / recovered · DNS lookup slow / fast again · not being checked / being checked again |
+| Event policies | Synth endpoint: certificate expiring (Minor) · (Major) · (Critical) · certificate expiry back to normal (Healthy) · certificate problem (Critical) · certificate problem cleared (Healthy) · name not found (Critical) · name found again (Healthy) · DNS lookup failing (Major) · DNS lookup recovered (Healthy) · DNS lookup slow (Minor) · DNS lookup fast again (Healthy) · not being checked (Major) · being checked again (Healthy) | Each Healthy policy auto-clears its pair; a higher expiry band auto-clears the lower ones. Problems expire after 30 minutes |
+| Change | Synth Monitor: Discovery, Synth Monitor: Monitor Health | Identify each test by `test_key` (falling back to `test_name` for an older monitor), so a renamed test keeps its device |
+
+## Explained failures
+
+How many failures the monitor explains is one query over its database: of the failed runs
+with a stored likely cause, the share whose cause is not `unknown`. Trials are left out,
+as every run reader leaves them out. Monitor problems and interrupted runs are left out
+because they never get a cause, and so are runs stored without one (*not recorded*: from
+before causes were recorded, from a worker one release behind, or whose classification
+failed).
+
+```sql
+SELECT COUNT(*)                                             AS failed_with_cause,
+       SUM(cause <> 'unknown')                              AS explained,
+       ROUND(100.0 * SUM(cause <> 'unknown') / COUNT(*), 1) AS explained_pct
+FROM runs
+WHERE cause IS NOT NULL
+  AND status IN ('failed', 'timedOut')
+  AND monitor_fault IS NULL
+  AND trigger IS NOT 'trial'
+  AND started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days');
+```
+
+The last line sets the window; `started_at` is an ISO time in UTC, so the cutoff is built
+in the same form. Runs are kept for 30 days, which bounds any window. `explained_pct` is
+null when the window holds no failed run with a cause. Run it against a backup copy
+([Chapter 6 › Retention and storage](06-operating.md#retention-and-storage) shows how to make one), with
+any SQLite client, or inside the container with the query saved as `explained.sql`
+(change `/data/backup.db` to your backup's name):
+
+```bash
+docker compose exec -T monitor node -e "const db=require('better-sqlite3')('/data/backup.db',{readonly:true});console.log(db.prepare(require('fs').readFileSync(0,'utf8')).get())" < explained.sql
+```
+
 ## API quick reference
 
 | Method | Path | Tier |
@@ -193,6 +248,10 @@ v0.9 adds SLO devices, and changes nothing above:
 | POST | `/api/tests/:name/run` | **Operator** |
 | PATCH | `/api/tests/:name/enabled`, `…/ignore-https-errors`, `…/documentation-url` | **Operator** |
 | PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target`, `…/vitals-alert` | **Admin** |
+| PATCH | `/api/tests/:name/name` (rename) | **Admin** |
+| PATCH | `/api/tests/:name/labels` (control plane only) | **Admin** |
+| GET / POST | `/api/locations` (control plane only) | **Admin** |
+| PATCH | `/api/locations/:id` (rename; control plane only) | **Admin** |
 | PUT / DELETE | `/api/tests/:name/vitals-thresholds/:step` (set, or reset to the defaults) | **Admin** |
 | PUT | `/api/settings/performance` | **Admin** |
 | DELETE | `/api/tests/:name` | **Admin** |
@@ -205,7 +264,9 @@ v0.9 adds SLO devices, and changes nothing above:
 | POST | `/api/slos` | **Admin** |
 | PUT / DELETE | `/api/slos/:id` | **Admin** |
 
-"Viewer" means any signed-in user; every monitor requires sign-in. Full reference:
+"Viewer" means any signed-in user; every monitor requires sign-in. Every
+`/api/tests/:name` route also accepts a renamed test's old name and acts on the renamed
+test, `DELETE` included. Full reference:
 [`api.md`](../api.md).
 
 ## Account command

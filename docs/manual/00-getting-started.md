@@ -33,9 +33,11 @@ Collect these first. Each one has stopped a first install that did not have it.
 **The monitor host**
 
 - [ ] A Linux server, x86-64 or ARM64, with 2 vCPU, 4 GB RAM and **10 GB free disk**.
-- [ ] **Podman 4.1 or newer with a compose provider** (podman-compose 1.4.0 or newer), or
-      **Docker with Compose 2.22 or newer**. On RHEL 9: `sudo dnf install podman podman-compose`
-      (podman-compose comes from EPEL).
+- [ ] **Podman 4.1 or newer with Docker Compose 2.22 or newer as its compose provider**, or
+      **Docker with Compose 2.22 or newer**. On RHEL 9: `sudo dnf install podman`, then the
+      `docker-compose` binary from Docker's releases and Podman's socket, as in
+      [`PODMAN-DEPLOY.md`](../../PODMAN-DEPLOY.md#prerequisites). podman-compose (from EPEL)
+      does not work with this bundle's files.
 - [ ] Whether you run Podman **rootless** or as root. If you type `podman` commands
       without `sudo`, you are rootless, which is the usual case. Rootless Podman cannot use
       port 443 without one extra step, covered below.
@@ -97,8 +99,8 @@ cd synth-monitor
 ```
 
 **Check:** `podman images | grep scilo-synth-monitor` lists two images, `-monitor` and
-`-nginx`. Every command from here on runs inside the `synth-monitor` folder.
-`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.25.2`; you will
+`-nginx`, each twice: under the release's version and under `latest`. Every command from here on runs inside the `synth-monitor` folder.
+`cat BUILD-INFO.txt` shows the release's version, such as `version=v0.26.1`; you will
 compare it with the running monitor in step 5.
 
 With Docker instead of Podman, write `docker` wherever this chapter says `podman`.
@@ -194,7 +196,7 @@ If it still does not:
 
 | You see | Cause | Fix |
 |---|---|---|
-| `compose provider not found`, or `could not determine a constructor for the tag '!reset'` | No compose provider, or one older than 1.4.0 | Install or upgrade podman-compose ([`PODMAN-DEPLOY.md`](../../PODMAN-DEPLOY.md#compose-provider-not-found-or-could-not-determine-a-constructor-for-the-tag-reset)) |
+| `compose provider not found`, `could not determine a constructor for the tag '!reset'`, or `'ResetTag' is not a container or iterable` | No compose provider, or podman-compose, which cannot read the bundle's override | Use Docker Compose 2.22 or newer as the provider ([`PODMAN-DEPLOY.md`](../../PODMAN-DEPLOY.md#compose-provider-not-found-or-podman-compose-errors)) |
 | `permission denied` binding 443 | Rootless Podman | The sysctl line above, or port 8443 |
 | `502 Bad Gateway`, and `podman ps` shows the monitor restarting | It cannot write `./data` | Repeat step 3. If `getenforce` says `Enforcing`, add `:Z` to both volume lines of the `monitor` service in `docker-compose.yml`, `./data:/data:Z` and `./tests:/app/tests:Z`, then start again |
 | `502 Bad Gateway` just after you recreated the monitor | nginx still points at the old container | Recreate both: `podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx` |

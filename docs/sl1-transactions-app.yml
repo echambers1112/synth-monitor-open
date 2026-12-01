@@ -181,10 +181,15 @@ low_code:
 # message carries its link without meeting the ~128-character template limit.
 # The failure alert labels with Event Text, whose link is the failure page;
 # the Apdex alert labels with Performance Event Text, whose link is the test's
-# Performance tab (/ui/tests/<name>/performance). Both are byte-stable across
-# polls -- no score, count, run id or time -- so a still-open condition matches
-# its open event instead of opening a new one, which is what lets the Healthy
-# policies auto-clear.
+# Performance tab (/ui/tests/<name>/performance). Neither ever carries a
+# score, count, run id or time. Performance Event Text is byte-stable across
+# polls. Event Text names the failed run's likely cause (cause code, a fixed
+# detail code, the host and the step), so it is byte-identical across runs
+# with the same cause and changes only when the likely cause changes; with no
+# stored cause, and on recovery, it reads as before. Proven in the lab on
+# 12.3 and 12.5 (2026-11-30): such a change stays one event, whose count
+# rises and whose message is replaced by the newest text, and the Healthy
+# policy auto-clears it whatever text it carries.
 #
 # A test name containing a single quote would break the `label=` substitution,
 # as in the Steps app.

@@ -5,7 +5,7 @@ logs in, clicks through, and checks what it sees. It does this on a schedule and
 step. Skylar One (SL1) receives every step as a metric, raises an event when a step keeps
 failing, and shows the results on a dashboard and a service map.
 
-This manual covers monitor **v0.25.2** and the **Synthetic Monitor PowerPack v0.9.1**.
+This manual covers monitor **v0.26.1** and the **Synthetic Monitor PowerPack v0.10**.
 
 ## Who should read what
 
@@ -35,7 +35,7 @@ This manual covers monitor **v0.25.2** and the **Synthetic Monitor PowerPack v0.
    virtual device per test group, the tester device, the service map, the dashboard, and
    proving that events raise and clear.
 5. **[Playwright and writing tests](05-playwright-and-writing-tests.md)**: what Playwright
-   is, the anatomy of a monitoring test, credentials, and registering a test.
+   is, the anatomy of a monitoring test, API tests, credentials, and registering a test.
 6. **[Operating the monitor](06-operating.md)**: the web UI, accounts and users, lockout
    recovery, schedules, failures, screenshots and traces, capacity, retention, and upgrades
    (including upgrading to built-in accounts).
@@ -54,3 +54,7 @@ This manual covers monitor **v0.25.2** and the **Synthetic Monitor PowerPack v0.
   [`../reference/cyberark.md`](../reference/cyberark.md) hold the detailed reference for
   sign-in (built-in accounts, LDAP, OpenID Connect, roles, the account command) and for
   CyberArk. Chapter 7 summarises them and links to each section.
+- [`../reference/endpoint-checks.md`](../reference/endpoint-checks.md) is the detailed
+  reference for endpoint checks: what an endpoint is, found and added endpoints, the
+  protocols, every certificate and DNS state, trusted CAs, backup resolvers, retirement,
+  and what the Skylar One route exposes. Chapters 4 and 6 summarise it.

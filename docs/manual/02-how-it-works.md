@@ -130,6 +130,13 @@ Every test also gets a **whole-run row** (`<test>__whole_run`). Its status is `0
 the run failed *and no step shows the failure*, for example a crash before the first step,
 or a missing credential. Without it, those failures would never alert.
 
+When the newest run failed, the whole-run row's event text also names its **likely cause**:
+a fixed cause code, a fixed detail code, the host it concerns and the step it broke in,
+for example
+`Skylar One Journey > (whole run) - dns ERR_NAME_NOT_RESOLVED on sl1.example.com at Log in - https://monitor.example.com/ui/tests/Skylar%20One%20Journey/latest-failure`.
+Step rows never carry it. How the cause is decided is in
+[Chapter 6 › Failures, screenshots and traces](06-operating.md#failures-screenshots-and-traces).
+
 The full field list is in [Chapter 8](08-reference.md#the-sl1-payload).
 
 ## From a metric to an event, and back
@@ -151,10 +158,17 @@ stateDiagram-v2
   the monitor computes "in a row" itself, so SL1 does not need an occurrence window.
 - **One event per failing step.** If "Log in" fails, you get one event about "Log in",
   not one per downstream step.
-- **The message is stable.** The event text holds no run number or timestamp, so every
-  poll of a still-failing step matches the existing event rather than opening a new one.
+- **The message is stable.** The event text holds no run number, timestamp or error text,
+  so every poll of a still-failing step matches the existing event rather than opening a
+  new one. A whole-run row's text changes only when the likely cause, or the host or step
+  it names, changes. Whether Skylar One folds such a change into the open event, and
+  still clears it on recovery, is still to be proven in the lab on both supported Skylar
+  One versions.
 - **The link goes to the evidence.** `…/latest-failure` always redirects to the test's
-  newest failed run: the error, the screenshot, and for Operators the trace.
+  newest failed run, skipping monitor problems, so it opens the run the event describes:
+  the likely cause, the error, the screenshot, and for Operators the trace. An
+  interrupted run counts as a failure, so when the newest failed run was interrupted the
+  link opens that run, which reads *interrupted* and has no likely cause.
 - **Clearing is automatic.** The first passing run raises a Healthy "recovered" event that
   clears the Major. If a step disappears entirely (renamed or removed), the Major event
   expires after 30 minutes.

@@ -85,7 +85,6 @@ matter:
 | `SYNTH_PUBLIC_URL` | The address people use for the web UI, e.g. `https://synth-monitor.example.com` | It becomes the link in every SL1 event. Without it, events still name the test and step but carry no link |
 | `SL1_URL` | Your Skylar One UI address, e.g. `https://sl1.example.com` | Used by all three starter tests |
 | `SL1_USER`, `SL1_PASSWORD` | A **local** SL1 account with read access | Used by the *Journey* starter only. It drives SL1's own login form, so an SSO account will not work |
-| `SL1_ALLOW_SELF_SIGNED` | `true` only if your SL1 deliberately uses a self-signed certificate | Lets the *Edge* starter's certificate-chain step pass for a lab or appliance certificate. Leave it unset for an SL1 with a real certificate |
 
 Everything else, including a directory or single sign-on, CyberArk and logging, is optional
 and can wait. Sign-in itself needs no variable: the monitor uses its own built-in accounts
@@ -156,15 +155,19 @@ immediately, and they double as examples of good test structure.
 | Test | Group | Schedule | Steps | Needs |
 |---|---|---|---|---|
 | **Skylar One Login Page** | `skylar-one-login-page` | every 5 min | Sign-in page is shown | `SL1_URL` |
-| **Skylar One Edge** | `skylar-one-edge` | every 5 min | Serves a complete certificate chain · Origin responds · Certificate is valid · Reaches the SL1 login page | `SL1_URL` (and optionally `SL1_ALLOW_SELF_SIGNED`) |
+| **Skylar One Edge** | `skylar-one-edge` | every 5 min | Origin responds · Reaches the SL1 login page | `SL1_URL` |
 | **Skylar One Journey** | `skylar-one-journey` | every 10 min | Log in · Device inventory loads · Dashboards page renders · Log out | `SL1_URL`, `SL1_USER`, `SL1_PASSWORD` |
 
 *Login Page* is the simplest: it opens SL1 and passes when the sign-in page appears, with
 either a **Log In** or a **Single Sign On** button, so it works on any Skylar One. It is
 also the template you copy for your first test of your own application. *Edge* needs no
-account either, and checks the whole front door: is the certificate chain complete, is
-the certificate valid and not near expiry, does the origin answer, does the login page
-render. *Journey* signs in as a person would, so it catches a broken login or a UI that
+account either, and checks the front door: does the origin answer, does the login page
+render. Its SL1's certificate is not one of its steps: the SL1 is a host the test reaches,
+so it becomes an endpoint, and an [endpoint check](06-operating.md#endpoint-checks) watches
+its chain, expiry and name on its own schedule without ever failing the test. If your SL1
+has a self-signed or private-CA certificate, its endpoint reads *Self-signed* or
+*Untrusted* until an Admin accepts the certificate on the endpoint's page or adds the CA
+under **Endpoint settings** on the Endpoints page. *Journey* signs in as a person would, so it catches a broken login or a UI that
 loads but shows nothing.
 
 The spec files are already in `tests/skylar-one/`. Add each one as a test so the scheduler
@@ -177,8 +180,8 @@ file. The draft is a checklist, and nothing runs on a schedule until you click *
 | Item | Skylar One Login Page | Skylar One Edge | Skylar One Journey |
 |---|---|---|---|
 | Name (**Ask Playwright for the name**) | `Skylar One Login Page` | `Skylar One Edge` | `Skylar One Journey` |
-| Values (**Confirm this list**) | `SL1_URL` | `SL1_URL, SL1_ALLOW_SELF_SIGNED` | `SL1_URL, SL1_USER, SL1_PASSWORD` |
-| Test run | One step passes | Four steps pass | Four steps pass |
+| Values (**Confirm this list**) | `SL1_URL` | `SL1_URL` | `SL1_URL, SL1_USER, SL1_PASSWORD` |
+| Test run | One step passes | Two steps pass | Four steps pass |
 | Group | `skylar-one-login-page` | `skylar-one-edge` | `skylar-one-journey` |
 | Schedule | Every 5 minutes | Every 5 minutes | Every 10 minutes |
 
@@ -187,7 +190,6 @@ are filed under, and what Skylar One asks for. A variable set in `.env` shows as
 *Provided by the monitor's environment*. One that is not shows **Missing**, and the test
 run waits until it has a value: add it to `.env` and recreate the container, type a value
 into the draft (settings only, never a password), or click **Use the spec's default**.
-For *Edge*, `SL1_ALLOW_SELF_SIGNED` is usually left to the spec's default.
 
 A test run is a real run of the test that nothing counts: it is not in the test's history
 and Skylar One never sees it. A test run that fails shows its error, its steps and a
@@ -216,7 +218,7 @@ curl -k -b jar.txt -X POST https://localhost/api/tests -H 'content-type: applica
   "file_path": "tests/skylar-one/edge.spec.ts",
   "groups": ["skylar-one-edge"],
   "cron_schedule": "*/5 * * * *",
-  "env_scope": ["SL1_URL", "SL1_ALLOW_SELF_SIGNED"]
+  "env_scope": ["SL1_URL"]
 }'
 
 curl -k -b jar.txt -X POST https://localhost/api/tests -H 'content-type: application/json' -d '{

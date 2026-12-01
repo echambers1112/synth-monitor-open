@@ -11,7 +11,8 @@ new test gets its device on the next discovery cycle with nobody touching SL1. D
 needs PowerPack **v0.8** or later. The older way, one virtual device per group of tests,
 still works exactly as before: see [Connecting by group instead](#connecting-by-group-instead).
 PowerPack **v0.9** adds one device per SLO beside the test devices: see
-[SLO devices](#slo-devices).
+[SLO devices](#slo-devices). PowerPack **v0.10** adds one device per endpoint the monitor
+checks for its certificate and DNS: see [Endpoint devices](#endpoint-devices).
 
 If you followed [Chapter 0](00-getting-started.md), you connected by group: Steps 1, 2
 and 7 are done. Continue at [Step 5](#step-5-the-business-service), or move the monitor to
@@ -38,12 +39,13 @@ flowchart LR
 - [ ] You have SL1 12.3 or later, and an account that can install PowerPacks and create
       devices, credentials and services. On 12.3 the card is not shown; see
       [Known limitations](#known-limitations).
-- [ ] You have the PowerPack file, `Synthetic_Monitor_Version-0_9_1.em7pp`. It comes with
+- [ ] You have the PowerPack file, `Synthetic_Monitor_Version-0_10.em7pp`. It comes with
       the release, and the release's `SHA256SUMS.txt` verifies it; see
       [`sl1/README.md`](../../sl1/README.md). It does everything in this chapter: discovery
-      (v0.8 or later), SLO devices (v0.9 or later) and connecting by group. v0.9.1 has
-      the same content as v0.9, built on SL1 12.3 so that it installs there too; the v0.9
-      file refuses to install on 12.3 or 12.4 ("PowerPack created by newer EM7 build").
+      (v0.8 or later), SLO devices (v0.9 or later), endpoint devices and renaming tests
+      (v0.10) and connecting by group. It is built on SL1 12.3, so one file installs on
+      12.3 and 12.5; the v0.9 file refuses to install on 12.3 or 12.4 ("PowerPack created
+      by newer EM7 build").
 
 ## Step 1: Import the PowerPack
 
@@ -87,6 +89,19 @@ PowerPack v0.9 adds SLO devices, and changes nothing it does not list:
 | Device class | **Synthetic Monitor \| SLO**, one per SLO. Aligns *SLO* |
 | Device class change | **Synthetic Monitor \| Monitor** also aligns *SLO Discovery* |
 | Event policies | **Synth SLO: burning fast** (Major) and **Synth SLO: burn rate back to normal** (Healthy, clears it) · **Synth SLO: budget exhausted** (Critical) and **Synth SLO: budget restored** (Healthy, clears it) |
+
+PowerPack v0.10 adds endpoint devices and identifies test devices by the test's fixed key,
+and changes nothing else. Like v0.9.1, it is built on SL1 12.3 so that one file **installs
+on 12.3 as well as 12.5**:
+
+| Item | Name |
+|---|---|
+| Dynamic Application | **Synth Monitor: Endpoint Discovery** (Snippet Configuration, every 15 minutes). Reads the monitor's endpoint list and creates one device per endpoint ([`sl1-endpoint-discovery-app.yml`](../sl1-endpoint-discovery-app.yml)) |
+| Dynamic Application | **Synth Monitor: Endpoint** (Snippet Performance, every 5 minutes). Collects one endpoint's certificate and DNS figures and raises the endpoint events ([`sl1-endpoint-app.yml`](../sl1-endpoint-app.yml)) |
+| Device class | **Synthetic Monitor \| Endpoint**, one per endpoint. Aligns *Endpoint* |
+| Device class change | **Synthetic Monitor \| Monitor** also aligns *Endpoint Discovery* |
+| Event policies | Fourteen: eight problem events and the six Healthy events that clear them, listed under [Endpoint devices](#endpoint-devices) |
+| Change | *Synth Monitor: Discovery* and *Synth Monitor: Monitor Health* identify each test by its fixed key (`test_key`), so a renamed test keeps its device ([Renaming a test](#renaming-a-test)) |
 
 The PowerPack carries an **administrative** licence: once installed, its Dynamic
 Applications, policies and dashboard are yours to change, and you can export your own
@@ -173,8 +188,12 @@ What you will see on each device:
 - **A deleted test's device** stops being discovered, and SL1 moves it to its vanished
   devices under its *Component Vanish Timeout* (System › Settings › Thresholds), then
   removes it under the *Component Purge Timeout*. SL1 ships both at 0, which means never:
-  until someone sets them, a deleted test's device stays, collecting nothing. A test
-  re-created under the same name before its device is purged gets that device back.
+  until someone sets them, a deleted test's device stays, collecting nothing. With the
+  PowerPacks before v0.10, a test re-created under the same name before its device is
+  purged gets that device back. v0.10 identifies a device by the test's key, and a
+  re-created test is a new test with a new key, so it gets a new device.
+- **A renamed test keeps its device** with PowerPack v0.10: see
+  [Renaming a test](#renaming-a-test).
 - **To disconnect a monitor**, unalign *Synth Monitor: Discovery* from its root device
   before deleting the root. Deleting the root and its test devices while Discovery is
   still aligned lets its next cycle create the test devices again.
@@ -188,7 +207,9 @@ as an SL1 device name:
   so a device named after the test collects that whole group. A test alone in a group of
   its own name, as each starter is, is fine.
 
-The monitor never changes a name. Its **Deployment** page warns, under *SL1 device names*,
+The monitor never changes a name by itself; an Admin can rename a test (see
+[Renaming a test](#renaming-a-test)), and the rename is refused for a name that breaks the
+first two rules. Its **Deployment** page warns, under *SL1 device names*,
 about every test that breaks one of these rules.
 
 ## Step 5: The Business Service
@@ -294,8 +315,12 @@ details.
 
 **Two Majors per failure, by design.** A failed run raises *Synth: step failed* from the
 Steps application, naming the step that broke, and *Synth: transaction failed* from the
-Transactions application, naming the test. They answer different questions and clear
-independently. A deployment that wants one incident per failure points its ticketing
+Transactions application, naming the test and the run's likely cause, its detail code
+and the host it concerns
+([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)). They answer different
+questions and clear independently. The transaction event's message changes when the
+likely cause changes; that Skylar One folds the new message into the open event and
+still clears it on recovery is still to be proven in the lab. A deployment that wants one incident per failure points its ticketing
 integration (ServiceNow or another) at **one** of the two policies: the transaction policy
 for one ticket per test, the step policy for one per broken step. Suppressing either
 policy in SL1 instead removes a signal the other does not carry.
@@ -404,6 +429,103 @@ and re-created under a new name gets a new device. An SLO and a test may share a
 each SLO device's identifier is `slo:` plus its name, so neither swallows the other. Do not
 name a test `slo:` followed by an SLO's name.
 
+## Endpoint devices
+
+Besides running tests, the monitor checks the **certificate** and the **DNS** of every
+endpoint it knows of: each `https` host a test reaches, and each host, port and protocol
+an Admin adds on its **Endpoints** page. Checks run on their own schedule, beside the test
+runs, and **never fail a test**. What an endpoint is, how it is found and checked, and what
+each state means are in the [Endpoint checks reference](../reference/endpoint-checks.md).
+In SL1 each endpoint gets its own device, so a certificate is renewed in time on any port,
+and a name that stops resolving says where it was measured and whether a backup resolver
+still answered. This needs **PowerPack v0.10** and a discovered monitor:
+endpoint devices sit under the monitor's root device ([Step 3](#step-3-discover-the-monitor)).
+The test devices, the SLO devices, the group devices and every existing Dynamic
+Application collect and alert exactly as before.
+
+1. **Install PowerPack v0.10** ([Step 1](#step-1-import-the-powerpack)), on SL1 12.3
+   as on 12.5.
+2. **Check the root device.** A root device made by the card after the install carries
+   **Synth Monitor: Endpoint Discovery** with the others. On a root device made earlier, or
+   made by hand on 12.3, open its **Collections** tab and, if *Endpoint Discovery* is not
+   there, align it with the same credential.
+3. Press **Run Now** on *Synth Monitor: Endpoint Discovery* on the root device, or wait up
+   to 15 minutes. A monitor with no endpoint yet lists none: the first appears once a
+   scheduled run or Run now of a test reaches an `https` host, or an Admin adds one.
+
+Discovery creates **one component device per endpoint**, directly under the root beside the
+test and SLO devices, of class *Synthetic Monitor | Endpoint*, named **exactly the
+endpoint's name**: `endpoint:<host>:<port>`, with `/<protocol>` for a STARTTLS endpoint
+(`endpoint:mail.example.com:587/smtp`). *Synth Monitor: Endpoint* asks the monitor for its
+own endpoint by the device's name every five minutes and collects:
+
+| Metric | Type | Notes |
+|---|---|---|
+| **Days Remaining** | Gauge, days | Until the first certificate in the chain to expire, leaf or intermediate. Negative once expired; `-1` before a first check |
+| **Lifetime Left (%)** | Gauge, percent | That certificate's validity still to run |
+| **Days Since Change** | Gauge, days | Since the certificate last changed; 0 just after a renewal |
+| **Lookup Time (ms)** | Gauge, ms | The main DNS lookup |
+| **Minutes Since Check**, **Check Interval (min)** | Gauges | So SL1 can tell when the endpoint has stopped being checked |
+| **Tests Using** | Gauge, count | Tests that reached it in the last 7 days; never their names |
+| **Ignores HTTPS Errors** | Gauge | `1` when one of those tests ignores HTTPS errors there |
+| **Certificate State**, **Certificate Detail**, **Expiring Certificate**, **Issuer**, **Fingerprint**, **DNS State** | Labels | The states are in the [reference](../reference/endpoint-checks.md#certificate-states). *Certificate Detail* says why a handshake failed, `none` otherwise |
+
+No resolved address, CNAME, test name, location or resolver is sent: the monitor serves
+endpoints without sign-in, as it does test results and SLOs.
+
+**The endpoint events:**
+
+| Policy | Severity | Raised when | Clears when |
+|---|---|---|---|
+| **Synth endpoint: certificate expiring (Minor)** | Minor | 30 days or fewer **and** 33% of the lifetime or less remain | *certificate expiry back to normal* |
+| **Synth endpoint: certificate expiring (Major)** | Major | 14 days or fewer **and** 20% or less | *certificate expiry back to normal*. Clears the Minor |
+| **Synth endpoint: certificate expiring (Critical)** | Critical | 7 days or fewer, whatever the lifetime | *certificate expiry back to normal*. Clears the Minor and Major |
+| **Synth endpoint: certificate problem** | Critical | The certificate failed its check: expired, not yet valid, an incomplete or expired chain, a name mismatch, an untrusted or unaccepted self-signed certificate, or a failed handshake | *certificate problem cleared*: the state is `ok` or `accepted` |
+| **Synth endpoint: name not found** | Critical | The name does not exist or has no address records (`nxdomain`, `no_answer`) | *name found again*: it resolves, through a backup resolver included |
+| **Synth endpoint: DNS lookup failing** | Major | The main lookup failed: a backup resolver answered (`resolver_fault`), or none did (`servfail`, `timeout`) | *DNS lookup recovered* |
+| **Synth endpoint: DNS lookup slow** | Minor | An answered lookup took 500 ms or more | *DNS lookup fast again* |
+| **Synth endpoint: not being checked** | Major | No check for more than three of its intervals | *being checked again* |
+
+Every expiry and slow-lookup figure is an SL1 threshold on *Synth Monitor: Endpoint*, so
+each endpoint device can be tuned on its **Thresholds** page: *Minor expiry days* (30),
+*Minor lifetime percent* (33), *Major expiry days* (14), *Major lifetime percent* (20),
+*Critical expiry days* (7), *Slow lookup ms* (500) and *Missed intervals* (3). Asking for
+days **and** lifetime lets one rule fit a 90-day certificate and a five-year one. No expiry
+event fires before a first check, and a renewal clears the expiry events by itself. The
+expiry messages quote the default figures, so a deployment that changes a threshold edits
+the message too.
+
+**What each event means for you:**
+
+- **certificate expiring**: renew the certificate named on the endpoint's page (leaf or
+  intermediate) before it lapses.
+- **certificate problem**: open the endpoint's page on the monitor and read the state and
+  the chain as served. An incomplete chain means the server must send its intermediate.
+  An internal certificate reads untrusted or self-signed until an Admin adds its CA or
+  accepts it there.
+- **name not found**: the name is gone from DNS, as seen from the monitor's resolver.
+- **DNS lookup failing**: the monitor's main resolver is failing. With
+  `resolver_fault` a backup still answers, so the name is fine and the resolver is the
+  fault; with `servfail` or `timeout` none answered.
+- **not being checked**: the monitor, or on a control plane the worker at that location,
+  has stopped checking it. The device's other figures stay those of its last check.
+
+A failing test on the same host raises its own event on its test device. The monitor does
+no correlation: both events are raised, and they clear independently. Alerts are
+evaluated on scheduled polls only, as for every other device. The messages carry no link:
+they point at the monitor's **Endpoints** page, where the endpoint is found by its name.
+
+**How the devices follow the endpoints.** A new endpoint gets its device at the next
+discovery cycle. A found endpoint that no test has reached for 7 days retires, and an
+endpoint an Admin removes is deleted; either way it leaves the list and its device is
+vanished and purged under SL1's *Component Vanish Timeout* and *Component Purge Timeout*
+(System › Settings › Thresholds), as a deleted test's is
+([Step 4](#step-4-check-the-test-devices)). **SL1 ships both at 0, which means never**, so
+until someone sets them every retired endpoint's device stays, collecting nothing. Set them
+before installing the PowerPack on a monitor whose tests reach many short-lived hosts. A
+retired endpoint that a test reaches again comes back under the same name and gets its
+device back if it has not been purged.
+
 ## More than one monitor
 
 Monitors in different places can feed one SL1:
@@ -485,6 +607,45 @@ A monitor already connected by group moves to discovery without a gap in collect
    stale test is reported by both the tester and the root device. If a Business Service
    selects the old devices, point it at the new ones first.
 
+## Renaming a test
+
+An Admin renames a test from its page (**Rename**, in its header) or with
+`PATCH /api/tests/<name>/name`. The test keeps its history, schedule, SLOs, values and
+step thresholds. What SL1 sees depends on the PowerPack:
+
+- **SL1 keeps collecting through the rename, on any PowerPack.** The test's step indexes
+  do not change: they are built from a key fixed when the test was created (its name, for
+  a test that existed before this release), never from its current name. The old name
+  keeps reaching the test, so a device still named after it keeps collecting the same
+  rows.
+- **With PowerPack v0.10, the device is renamed in place.** Discovery identifies each
+  test device by that fixed key (`test_key` in the monitor's test list), so after a rename
+  it finds the same device under a new name and SL1 renames it: the same device, with
+  its collected history. This needs the device's **Preserve Hostname**
+  setting to be off. It is a device property in SL1; when it is on, SL1 keeps the device's
+  name whatever discovery reports. **SL1 turns it on for every device discovery creates**,
+  so turn it off on a test's device, in the device's properties, before renaming the test.
+- **With an earlier PowerPack, a rename makes a second device.** Discovery identifies a
+  device by the test's name, so it creates a device under the new name and stops seeing the
+  old one, which SL1 then vanishes under its component timeouts. Install PowerPack v0.10
+  before renaming tests.
+
+**Install the PowerPack first.** PowerPack v0.10 reads a monitor from before this
+release exactly as the current one does, so it is safe to install before upgrading the
+monitor. For every test that existed before the upgrade, its key is its name, so existing
+devices keep their identity and nothing is re-created.
+
+**If the device keeps its old name.** When SL1 still asks for a test by an old name more
+than two hours after the rename, the test's **Skylar One** tab says *Skylar One still polls
+this test as* the old name: its device was not renamed, because Preserve Hostname is
+on or the PowerPack predates the key. Turn Preserve Hostname off, or install PowerPack
+v0.10; the next discovery then renames the device.
+
+**Reusing an old name.** An old name reaches its renamed test only until another test
+takes it. From then on, a device still named after it collects the new test instead. The
+monitor warns whoever creates or renames a test onto a name SL1 asked for, as an old name,
+in the last day. Rename the device first, or choose another name.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Check |
@@ -492,12 +653,18 @@ A monitor already connected by group moves to discovery without a gap in collect
 | Run Now: connection refused or timeout | Collector cannot reach the monitor on 443 | From the collector: `curl -k https://<monitor>/api/health`. Firewall or security group |
 | No test devices under the root device | Discovery has not run yet, or cannot reach the monitor | **Run Now** on *Synth Monitor: Discovery* on the root device. From the collector: `curl -k https://<monitor>/api/monitor/status` lists every test |
 | Run Now succeeds but collects **no indexes** | The device name matches no group or test, the test is disabled, or it has not run yet | `curl -k "https://<monitor>/api/results/latest?group=<device name>"`. An empty `steps` list means a wrong name, a disabled test, or no runs. The Deployment page's *SL1 device names* row lists names that cannot work |
+| A renamed test has **two devices** | The installed PowerPack identifies devices by name | Install PowerPack v0.10 ([Renaming a test](#renaming-a-test)), then delete the device under the old name |
+| A renamed test's device keeps its **old name** | Preserve Hostname is on for the device, or the PowerPack predates the test key | The test's **Skylar One** tab. Turn Preserve Hostname off (SL1 turns it on for discovered devices); the next discovery renames the device |
 | A test device collects **other tests' steps** | The test is named after a group that holds other tests, and the group wins | Rename the test or the group. The Deployment page lists the clash |
 | Two groups normalise to the same name (e.g. `a-b` and `a_b`) | The monitor refuses to guess | Rename one group, or name the device exactly after one of them |
 | Data collects, but **no event** after two failures | You used Run Now, which does not evaluate alerts | Wait for the scheduled poll on the five-minute boundary |
 | Event raised, but the message has **no link** | `SYNTH_PUBLIC_URL` not set | Set it and recreate the monitor. The Deployment page shows whether it is in effect |
 | Chart legends show numbers instead of step names | Dynamic Application objects edited or removed | Reinstall the PowerPack's Dynamic Application, or confirm the *Step Name* label object exists in the same group as *Duration* |
-| *Skylar One Edge* chain step fails on a lab SL1 | SL1 has a self-signed certificate | Set `SL1_ALLOW_SELF_SIGNED=true`, and add it to the test's `env_scope` if you registered it yourself |
+| *Skylar One Edge*'s SL1 endpoint reads **Self-signed** or **Untrusted** | The SL1 has a lab, appliance or private-CA certificate | If the endpoint is not on the Endpoints page at all, see the next row but one. On the endpoint's page, an Admin presses **Accept this certificate**, or adds the CA under **Endpoint settings** on the Endpoints page. Edge itself checks only the origin and the login page |
+| No endpoint devices under the root device | PowerPack v0.10 not installed, *Endpoint Discovery* not aligned on the root, or no endpoint exists | The root device's **Collections** tab. From the collector: `curl -k https://<monitor>/api/endpoints/latest` lists every endpoint |
+| An endpoint device collects nothing | The endpoint retired or was removed, or the device was renamed | `curl -k "https://<monitor>/api/endpoints/latest?endpoint=<device name>"`. The name must be the endpoint's |
+| A test's own host is **not on the Endpoints page** | The test takes its URL from a value it declares (`SL1_URL` for the Skylar One starters). The monitor never records a host that contains a declared value, in case the value is a secret, and the run's output says *Dropped … host(s)* | Add the host on the Endpoints page (**Add endpoint**, port 443, TLS) |
+| An endpoint is missing from SL1 but on the Endpoints page | Its name is over 128 characters | The Deployment page's *Endpoint checks* row names it. Add the host by a shorter name |
 | *Skylar One Journey* fails at *Log in* with the right password; the screenshot reads "Maximum failed login attempts have been reached" | SL1 has locked out the monitor's address after repeated failed logins | An SL1 administrator clears it in the classic UI: **System › Monitor › Access Logs › Lockouts**. Then **Run now** |
 | Services show empty right after creation | First scheduled service processing has not run | Wait about ten minutes |
 | No SLO devices under the root device | PowerPack v0.9 not installed, *SLO Discovery* not aligned on the root, or no SLO exists | The root device's **Collections** tab. From the collector: `curl -k https://<monitor>/api/slos/latest` lists every SLO |
@@ -528,6 +695,20 @@ themselves, and an overspent SLO raised *budget exhausted* again. Before the exp
   and per SLO, and *budget exhausted*, *step failed*, *transaction failed* and *Apdex below
   target* raised. The Healthy recoveries and *burning fast* were not raised on 12.3; their
   definitions are identical to the 12.5.5 ones above.
+
+- **Endpoint Discovery and Endpoint, and the test key** (v0.10, built on SL1 12.3.1):
+  endpoint discovery made one device per endpoint, including a STARTTLS endpoint and one
+  not yet checked. Every endpoint event raised and cleared on schedule on 12.3 and 12.5.5:
+  the three expiry bands, each clearing the one below, the certificate problem, the name
+  that does not resolve, DNS failing and slow, and not being checked; an endpoint not yet
+  checked raised nothing. The figures came from payloads made by the monitor's own routes,
+  served to SL1 in sequence, not from a live certificate or DNS fault. A renamed test kept
+  its device on both, and SL1 renamed it in place once Preserve Hostname was off. The
+  delete-and-reinstall proof was repeated on 12.3 from the exported file; on 12.5.5 the
+  same file installed over v0.9 in place, keeping every application and alignment, and
+  corrected the four SLO policies' write-ups, which in v0.9 carried the Transactions text. Definitions:
+  [`sl1-endpoint-discovery-app.yml`](../sl1-endpoint-discovery-app.yml) and
+  [`sl1-endpoint-app.yml`](../sl1-endpoint-app.yml).
 
 **On SL1 12.3 the Synthetic Monitor card does not appear under Add Devices.** That page
 shows only the first 10 card groups, 12.3 ships 10, and this one sorts after them. The

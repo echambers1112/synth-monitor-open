@@ -110,9 +110,9 @@ low_code:
 
     - json
 
-    # One row per test, indexed by test name.
+    # One row per test, indexed by its SL1 key (see "The index" below).
     - jmespath:
-        value: "tests[].{_index: test_name, _value: test_name}"
+        value: "tests[].{_index: test_key || test_name, _value: test_name}"
         index: true
 
 # ─── Collection Object 2: Unique Identifier ─────────────────────
@@ -122,15 +122,26 @@ low_code:
 #   Group:                1
 #   Component Identifier: Unique Identifier
 #
-# The component's identity under its root (%U) is the test's name too, which
-# SL1 keeps unique per root device: a test is one device, and the same test
-# polled twice is the same device.
+# The component's identity under its root (%U) is the test's SL1 key,
+# `test_key`, which SL1 keeps unique per root device: a test is one device,
+# and the same test polled twice is the same device. The key never changes
+# when the test is renamed, so a rename changes %N and nothing else: SL1
+# renames the device in place on its next discovery, keeping its collected
+# data -- provided the device's "Preserve Hostname" is off; with it on, SL1
+# keeps the old name and the device keeps polling the monitor by it, which
+# the monitor still answers.
+#
+# For a test that existed before monitor v29 the key IS its name, so devices
+# discovered before this PowerPack keep their identity. `|| test_name` keeps
+# this app correct against a monitor older than v29, which sends no
+# test_key: there it reads exactly as the previous PowerPack did.
 #
 # NO GUID (%G) is mapped, deliberately. A GUID must be unique across ALL of SL1,
 # so two monitors that each have a test of the same name would re-parent each
 # other's devices on every cycle. The identifier is scoped to its root.
 #
-# The _index MUST match Object 1's (test_name) so SL1 pairs them per test.
+# The _index MUST match Object 1's so SL1 pairs them per test. Both are the
+# key, not the name, so the pairing survives a rename.
 #
 # low_code:
 #   version: 2
@@ -140,7 +151,7 @@ low_code:
 #         verify: false
 #     - json
 #     - jmespath:
-#         value: "tests[].{_index: test_name, _value: test_name}"
+#         value: "tests[].{_index: test_key || test_name, _value: test_key || test_name}"
 #         index: true
 
 # ─── The payload ────────────────────────────────────────────────
@@ -153,6 +164,7 @@ low_code:
 #     "tests": [
 #       {
 #         "test_name": "Checkout Transaction",
+#         "test_key": "Checkout Transaction",
 #         "monitor_state": "ok",
 #         "detail": "running_to_schedule",
 #         "last_run": "2026-09-02 15:00:03",

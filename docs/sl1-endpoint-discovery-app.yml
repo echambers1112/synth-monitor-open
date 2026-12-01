@@ -1,0 +1,192 @@
+# SL1 Dynamic Application: "Synth Monitor: Endpoint Discovery" (Snippet Configuration)
+#
+# The readable source of truth for the endpoint discovery Dynamic Application,
+# shipped in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1. This
+# file exists so the definition can be reviewed and diffed, and rebuilt if
+# needed.
+# tests/unit/sl1-endpoint-apps.test.ts holds it to the payload.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# BUILT IN SL1 as PowerPack v0.10, on SL1 12.3.1, with sl1-endpoint-app.yml.
+# Every endpoint alert raised and cleared on 12.3 and 12.5.5, on payloads
+# made by the monitor's own routes, and the delete-and-reinstall proof was
+# repeated from the exported file on 12.3. The lab
+# record is kept with the deployment that built it, not in this repository.
+#
+# The PowerPack must install on SL1 12.3 as well as 12.5 (R22). A PowerPack
+# exported from 12.5 refuses to install on 12.3 or 12.4 ("PowerPack created by
+# newer EM7 build"), so it is built on 12.3, as v0.9.1 was, and the lab proof
+# covers both versions. Nothing here uses a feature 12.5 added.
+#
+# ─── Why a third discovery application ──────────────────────────
+#
+# "Synth Monitor: Discovery" (sl1-discovery-app.yml) treats every component it
+# discovers as a test, and "Synth Monitor: SLO Discovery"
+# (sl1-slo-discovery-app.yml) treats every one as an SLO. Endpoints get their
+# own app and their own component class instead, so the test and SLO apps,
+# and GET /api/results/latest, do not change (R16). All three run on the same
+# root device.
+#
+# One component device per active endpoint, directly under the monitor's root
+# device, beside the per-test and per-SLO devices. An endpoint is a host, a
+# port and a protocol that the monitor checks for its certificate and its DNS
+# on its own schedule; it never fails a test.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Endpoint Discovery
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   Align to:               the monitor's root device, with the same
+#                           Basic/Snippet credential as the other apps. The
+#                           credential supplies host and port; the objects
+#                           below request only the path.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Monitor
+#   Component Device Class: Synthetic Monitor | Endpoint
+#
+# The root class is the one sl1-discovery-app.yml names. The PowerPack adds
+# this app to that class's Dynamic App Alignment, beside Discovery, SLO
+# Discovery and Monitor Health, so a root device created by the Guided
+# Discovery card picks it up. On 12.3 the card is not offered and the root
+# device is made by hand (docs/manual/04-connecting-skylar-one.md); the
+# alignment is the same.
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is an endpoint, so no Class Identifier objects are
+# needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every discovered endpoint device is aligned this one app:
+#
+#   Component Tab App:      Synth Monitor: Endpoint
+#
+# It requests `/api/endpoints/latest?endpoint=${silo_comp_name}`. On an
+# endpoint device that name is the endpoint's SL1 name, matched exactly and
+# then normalised. The Steps, Transactions and SLO apps are NOT aligned here:
+# they ask `?group=` or `?slo=`, which know nothing of endpoints.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/endpoints/latest with no query string, which lists every active
+# endpoint: not retired, and with an SL1 name of 128 characters or fewer. It
+# is auth-exempt (the fourth recorded exemption) and sends only the fields
+# listed in sl1-endpoint-app.yml: never a resolved address, a CNAME, a test
+# name, a location or a resolver. It writes nothing.
+#
+# Discovery maps names only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Endpoint Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N) is the endpoint's SL1 name,
+# `endpoint:<host>:<port>` for direct TLS and `endpoint:<host>:<port>/<protocol>`
+# for a STARTTLS one, e.g. `endpoint:mail.example.com:587/smtp`. An IPv6 host
+# is bracketed: `endpoint:[2001:db8::1]:443`.
+
+low_code:
+  version: 2
+  steps:
+    # No query string: discovery must see every active endpoint.
+    - http:
+        uri: "/api/endpoints/latest"
+        verify: false
+
+    - json
+
+    # One row per endpoint, indexed by its key.
+    - jmespath:
+        value: "endpoints[].{_index: endpoint_key, _value: endpoint_name}"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Endpoint ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity under its root (%U) is endpoint_key, the same SL1
+# name, which never changes for an endpoint. It is namespaced already: every
+# SL1 name starts `endpoint:`, so no prefix is added here. The test discovery
+# app keys %U on the test's key or name and the SLO discovery app on
+# `slo:<name>`, and SL1 keeps a Unique Identifier unique per root device, so
+# an endpoint cannot swallow a test or an SLO device of the same name. The one
+# remaining clash is a test literally named like an endpoint; do not name a
+# test `endpoint:...`.
+#
+# NO GUID (%G) is mapped, deliberately, as in the test and SLO discovery apps.
+# A GUID must be unique across ALL of SL1, so two monitors that both check the
+# same host would re-parent each other's devices on every cycle.
+#
+# The _index MUST match Object 1's (endpoint_key) so SL1 pairs them per
+# endpoint.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/endpoints/latest"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "endpoints[].{_index: endpoint_key, _value: endpoint_key}"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# One row per endpoint (see sl1-endpoint-app.yml for every field):
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-11-28T12:00:00.000Z",
+#     "endpoints": [
+#       {
+#         "endpoint_name": "endpoint:shop.example.com:443",
+#         "endpoint_key": "endpoint:shop.example.com:443",
+#         "days_remaining": 25,
+#         "lifetime_left_percent": 28,
+#         "cert_state": "ok",
+#         ...
+#       },
+#       {
+#         "endpoint_name": "endpoint:mail.example.com:587/smtp",
+#         "endpoint_key": "endpoint:mail.example.com:587/smtp",
+#         ...
+#       }
+#     ]
+#   }
+#
+# For that poll the objects return:
+#
+#   endpoint:shop.example.com:443       ->  endpoint:shop.example.com:443       (Device Name)
+#   endpoint:shop.example.com:443       ->  endpoint:shop.example.com:443       (Unique Identifier)
+#   endpoint:mail.example.com:587/smtp  ->  endpoint:mail.example.com:587/smtp  (Device Name)
+#   endpoint:mail.example.com:587/smtp  ->  endpoint:mail.example.com:587/smtp  (Unique Identifier)
+#
+# so SL1 creates (or confirms) two "Synthetic Monitor | Endpoint" devices
+# under the root.
+#
+# ─── Retired endpoints ──────────────────────────────────────────
+#
+# A found endpoint that no test has reached for 7 days (time while the monitor
+# was not running does not count), or an added endpoint an Admin removes,
+# drops out of the list, and SL1 handles its device as
+# it does a vanished component of any discovery app (component vanishing, per
+# the root device's settings). Its endpoint app then collects an empty list
+# and is quiet.
