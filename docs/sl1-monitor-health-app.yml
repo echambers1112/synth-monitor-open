@@ -339,7 +339,7 @@ low_code:
 #   Synth tester: test back on schedule  Healthy  auto-clears "test stale"
 #   Synth tester: vault reachable again  Healthy  auto-clears "vault unreachable"
 #
-# `vault_cert_expiring` has no alert in PowerPack v0.5. Add one (Minor) if you
+# `vault_cert_expiring` has no alert in the PowerPack (none up to v0.11). Add one (Minor) if you
 # run CyberArk with client certificates.
 #
 # Proven end to end on 2026-10-01: with the stale formula temporarily set to

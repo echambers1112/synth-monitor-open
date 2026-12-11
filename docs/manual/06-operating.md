@@ -377,7 +377,7 @@ arrive. A trace is about 0.5–1 MB.
 > redacted. That is why downloading needs an Operator: a Viewer sees the button disabled,
 > with a note saying who can download it.
 
-The link in an SL1 event (`…/latest-failure`) always lands on the test's newest failed run
+The link in an SL1 event (`…/ui/t/<id>`, the test's latest failure) always lands on the test's newest failed run
 that was not a monitor problem, an interrupted run included: the run the event describes.
 
 ### The likely cause
@@ -577,6 +577,63 @@ Useful things to search for:
 - a sign-in failure reference shown to a user, such as `K3F9QA`;
 - `Web Vitals capture is off for this test`: capture could not start for one run, which
   still ran and kept its result.
+
+## My monitor is slow, why?
+
+If pages load slowly, the Skylar One Monitor Health app times out, gaps appear in the
+Skylar One series at the same moments, or the monitor stalls around 02:00, the monitor's own
+log usually says why. Every process (all-in-one, control plane and each worker) writes a
+summary line a minute, and an extra line at once for anything that takes a second or more.
+Telemetry is on by default; the line format is in the
+[Telemetry reference](../reference/telemetry.md).
+
+### When the monitor is slow
+
+The quickest way to read it is the diagnostics script. Run `synth-diag.sh` on the host
+and open `summary.txt` in what it collects: its telemetry section lists the five worst
+minutes, the slowest database operations and jobs, every missed cron tick and every event
+line. Send the whole archive to support. Both support scripts ship in the deploy zip under
+`scripts/support/`; see the [Support scripts reference](../reference/support-scripts.md). On
+an image before v0.26.2, `synth-db-tune.sh` fixes the two known database stalls with the
+monitor running. To read the log yourself, pick out the lines that hold `synth_telemetry`.
+
+### What each figure means
+
+| Figure | What it is | A bad value points to |
+|---|---|---|
+| `loop` (`mean_ms`, `p99_ms`, `max_ms`) | How late the monitor ran its own work | A high `max_ms` is a stall: for that long the monitor did nothing else, and every page and poll waited. Look for a `db` or `job` event at the same time. A high `mean_ms` or `p99_ms` means it is busy all the time |
+| `db.ops` | Time per named database operation, with how many took 100 ms or more (`slow`) | An operation with a high `max_ms` or `total_ms` is what held the monitor. A `queries.<method>` name is a database query; `outbox.` and `workerState.` are a worker's or runner's own files. The name says which part of the code to ask support about |
+| `db.files` | Size of each database file and its write-ahead log | A `wal_bytes` that keeps growing means the log is not being checkpointed, which usually means a long read or write is holding it open |
+| `jobs` | The nightly retention delete, its chunks and the statistics refresh, and on a control plane the 30-second placement and dispatch sweep | A long `retention.delete` is the nightly cleanup holding the database; the `db` event for `queries.cleanupOldData` names the chunk. A slow `placement` or `dispatch.sweep` delays assigning tests to workers |
+| `sched.late_start`, `sched.queue_wait` | How late scheduled runs started, and how long they waited for a slot | Late starts after a stall are the stall's cost. Long queue waits with `skipped_at_capacity` above 0 mean the concurrency cap is full ([Capacity](#capacity)) |
+| `sched.missed_ticks` | Scheduled runs the cron library dropped because the monitor woke a second or more late | Any value above 0 is a run that never happened and left no run record. Each has a `missed_tick` event naming the test and the time. It follows a stall |
+| `sched.skipped_*`, `in_flight`, `queued` | Runs skipped, running and waiting | Skips at capacity mean the cap is too low for the schedule; `queued` that stays above 0 means runs wait for a slot |
+| `ingest.outbox_pending`, `outbox_oldest_s` | Results waiting to be stored, and how long the oldest has waited (`null` when none) | A count that grows, or an oldest that keeps rising, means results are produced faster than they are stored, or storing is blocked. On a worker it means results are not reaching the control plane |
+| `ingest.bundle` | Time to store one run's result | Slow bundles mean a slow database operation underneath; look at `db.ops` |
+| `sync` (a worker) | The round trip and total time of each sync with the control plane, and failed syncs | A slow round trip is the network or the control plane; `failed` above 0 means the worker could not reach it or was refused, and the worker keeps running its last assignment |
+| `http.routes` | Response time per route pattern | A route with a high `p95_ms` is the slow page or API call. If every route is slow at the same moment, it is a stall, not the routes |
+
+### Reading the lines together
+
+Read the lines together. A stall caused by a database operation or job writes two event lines
+at the same moment, one naming the operation and one saying the loop was blocked; they are
+one incident. After a stall, the next minute line covers the whole time since the last one, so
+its `window_s` is longer than 60.
+
+When a line is missing, the script says why: `telemetry off`, `telemetry absent` (an image from
+before telemetry, or a log that was not collected) or `telemetry on, but no telemetry lines`.
+
+### Turning it off, and the thresholds
+
+Telemetry costs little, but you can turn it off by
+setting `SYNTH_TELEMETRY=off` and restarting; the monitor then measures nothing and writes no
+telemetry lines, and its startup line says `Telemetry: off`. `SYNTH_TELEMETRY_EVENT_MS` (default
+1000) is how long a database operation, job or stall must last to get its own line, and
+`SYNTH_TELEMETRY_SLOW_MS` (default 100) is what counts as `slow` in the minute line. Each
+process logs the values in force when it starts. See [Chapter 8](08-reference.md).
+
+Telemetry lines name database operations, jobs, route patterns and test names only. They
+carry no statement values, URLs, credentials or run output, so they are safe to send to support.
 
 ## Capacity
 
@@ -1065,8 +1122,8 @@ classified after the fact. Read these before upgrading:
 - **The whole-run event text changes.** From the first failed run after the upgrade, the
   `(whole run)` row's `event_text` names the cause, its detail code and its host
   ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)); step rows are
-  unchanged. Whether Skylar One folds a changed message into an open *transaction failed*
-  event, and still clears it on recovery, is still to be proven in the lab.
+  unchanged. Skylar One keeps an open *transaction failed* event, replaces its message
+  with the newest text, and still clears it on recovery (proven on 12.3 and 12.5).
 - **A host can reach an unauthenticated route.** The host a failed run was trying to reach
   is now readable on `/api/results/latest` ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
 - **Workers.** Upgrade the control plane before its workers, as always. A worker one
@@ -1075,6 +1132,44 @@ classified after the fact. Read these before upgrading:
 Rolling back below schema 32 needs nothing: the older build ignores the cause columns and
 the evidence tables, its reporter records neither, and the whole-run event text reads as
 it did before.
+
+**Shorter event links and new SL1 fields (v0.28.0, no schema change).** This release
+prepares the monitor for PowerPack v0.11. Every change to the SL1 payload is additive, so
+PowerPack v0.10 keeps collecting unchanged. Read these before upgrading:
+
+- **Event links change shape.** Links in SL1 events now carry the test's id,
+  `https://<monitor>/ui/t/12` for the latest failure and `…/ui/t/12/performance` for the
+  Performance tab, instead of its name, so a renamed test's links keep working. The old
+  `/ui/tests/<name>/latest-failure` links in closed events still open.
+- **Open events update in place.** Every event text now fits Skylar One's 128-character
+  label with its link whole, and the whole-run text names the test without
+  ` > (whole run)`. On the first scheduled poll after the upgrade, an open event takes the
+  new text: it keeps its id and first-seen time, its count rises and its message is
+  replaced, as the lab proved for a changed likely cause on Skylar One 12.3 and 12.5. It
+  still clears on recovery. No event is opened twice.
+- **Apostrophes become backticks.** An apostrophe in a test, step, SLO or endpoint name
+  reaches Skylar One as `` ` ``, because an apostrophe in a label stops the alert raising
+  or clearing.
+- **New fields.** `step_label` on every row, `availability_24h_pct` on each whole-run
+  row, `event_text` and the figures in percent on each SLO row, and `event_text` on each
+  endpoint row ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)).
+  PowerPack v0.11 collects them. Ids are readable without a session
+  ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
+
+Rolling back below v0.28.0 needs nothing: the older build sends name-keyed links again,
+and SL1 updates open events to them in the same way. A `/ui/t/<id>` link in an event
+raised in between opens a *not found* page on the older build.
+
+**Endpoint devices named host first (v0.28.1, no schema change).** Endpoint discovery now
+names a device `shop.example.com:443` instead of `endpoint:shop.example.com:443`; its unique
+identifier keeps the `endpoint:` form, so no device is duplicated. A device discovered
+before keeps its name while its Preserve Hostname is on (the default) and keeps collecting,
+because the monitor accepts either spelling. To rename one, edit its name, or turn Preserve
+Hostname off and let the next discovery rename it. Endpoint event messages start with the
+host-first name.
+
+Rolling back below v0.28.1: v0.28.0 finds an endpoint only by its `endpoint:` name, so a
+device already renamed host first stops collecting until it is renamed back.
 
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops

@@ -124,7 +124,8 @@ Each step arrives as one row:
 | `duration_s` | `2.41` | The **Duration** metric and its chart |
 | `status` | `1` (passed) / `0` (failed) | The **Status** metric and the alert |
 | `consecutive_failures` | `0` | The alert's "two in a row" rule |
-| `event_text` | `Skylar One Journey > Log in - https://monitor.example.com/ui/tests/Skylar%20One%20Journey/latest-failure` | The event message |
+| `step_label` | `Log in` on a test's own device, `Skylar One Journey > Log in` on a group's | The step's chart label |
+| `event_text` | `Skylar One Journey > Log in - https://monitor.example.com/ui/t/12` | The event message, at most 128 characters |
 
 Every test also gets a **whole-run row** (`<test>__whole_run`). Its status is `0` only when
 the run failed *and no step shows the failure*, for example a crash before the first step,
@@ -133,7 +134,7 @@ or a missing credential. Without it, those failures would never alert.
 When the newest run failed, the whole-run row's event text also names its **likely cause**:
 a fixed cause code, a fixed detail code, the host it concerns and the step it broke in,
 for example
-`Skylar One Journey > (whole run) - dns ERR_NAME_NOT_RESOLVED on sl1.example.com at Log in - https://monitor.example.com/ui/tests/Skylar%20One%20Journey/latest-failure`.
+`Skylar One Journey - dns ERR_NAME_NOT_RESOLVED on sl1.example.com at Log in - https://monitor.example.com/ui/t/12`.
 Step rows never carry it. How the cause is decided is in
 [Chapter 6 › Failures, screenshots and traces](06-operating.md#failures-screenshots-and-traces).
 
@@ -161,10 +162,9 @@ stateDiagram-v2
 - **The message is stable.** The event text holds no run number, timestamp or error text,
   so every poll of a still-failing step matches the existing event rather than opening a
   new one. A whole-run row's text changes only when the likely cause, or the host or step
-  it names, changes. Whether Skylar One folds such a change into the open event, and
-  still clears it on recovery, is still to be proven in the lab on both supported Skylar
-  One versions.
-- **The link goes to the evidence.** `…/latest-failure` always redirects to the test's
+  it names, changes. Skylar One then keeps the open event and replaces its message with
+  the newest text, and still clears it on recovery (proven on 12.3 and 12.5).
+- **The link goes to the evidence.** `…/ui/t/<id>` always redirects to the test's
   newest failed run, skipping monitor problems, so it opens the run the event describes:
   the likely cause, the error, the screenshot, and for Operators the trace. An
   interrupted run counts as a failure, so when the newest failed run was interrupted the

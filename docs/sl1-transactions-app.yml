@@ -1,7 +1,8 @@
 # SL1 Dynamic Application: "Synth Monitor: Transactions" (Snippet Performance)
 #
 # The readable source of truth for the Transactions Dynamic Application shipped
-# in the Synthetic Monitor PowerPack (v0.7). You do not need to build this by
+# in the Synthetic Monitor PowerPack (v0.7; v0.11 adds Transaction Duration
+# and Availability (24h)). You do not need to build this by
 # hand: import the PowerPack (docs/manual/04-connecting-skylar-one.md). This
 # file exists so the definition can be reviewed and diffed, and rebuilt if
 # needed. tests/unit/sl1-transactions-app.test.ts holds it to the payload.
@@ -45,6 +46,14 @@
 #   Event Text                Label (Always Polled) [104]  2      event_text
 #   Performance Event Text    Label (Always Polled) [104]  3      performance_event_text
 #   Vitals Over Threshold     Performance Gauge [4]        1      vitals_over_threshold
+#   Transaction Duration      Performance Gauge [4]        1      duration_s
+#   Availability (24h)        Performance Gauge [4]        1      availability_24h_pct
+#
+# Transaction Duration (v0.11) is the whole run's duration in seconds. Up to
+# v0.10 the Steps app charted it as the `(whole run)` step beside sub-second
+# steps on one axis; v0.11's Steps app selects step rows only. Availability
+# (24h) (v0.11) is the journey's share of passed scheduled attempts over the
+# last 24 hours, in percent, counted as SLO availability counts them.
 #
 # Every object selects WHOLE-RUN ROWS ONLY: the filter keeps a row when it
 # carries `transaction_status`, which step rows never do (the key is absent,
@@ -54,7 +63,7 @@
 # is the spelling the specification gives.
 #
 # The index is `step_name`, which on these rows is `{test}__whole_run`, so SL1
-# pairs the eight objects per test and the Steps app's objects stay apart.
+# pairs the ten objects per test and the Steps app's objects stay apart.
 # Transaction Status:
 
 low_code:
@@ -68,7 +77,7 @@ low_code:
         value: "steps[?transaction_status != `null`].{_index: step_name, _value: transaction_status}"
         index: true
 
-# The other seven use the same snippet, changing only the jmespath `value:`.
+# The other nine use the same snippet, changing only the jmespath `value:`.
 #
 # Apdex and Apdex Target add a second filter term, because an unscored test
 # sends them as null (present, not omitted) and no SL1 object has ever been
@@ -87,6 +96,12 @@ low_code:
 #   Vitals Over Threshold
 #     value: "steps[?transaction_status != `null` && vitals_over_threshold != `null`].{_index: step_name, _value: vitals_over_threshold}"
 #
+# Availability (24h) is null when no scheduled attempt was counted in the last
+# 24 hours, so it filters null too and such a test has no sample that poll:
+#
+#   Availability (24h)
+#     value: "steps[?transaction_status != `null` && availability_24h_pct != `null`].{_index: step_name, _value: availability_24h_pct}"
+#
 # The rest take only the whole-run filter. `runs_below_target` is 0 when
 # unscored, so it is always a number:
 #
@@ -101,6 +116,9 @@ low_code:
 #
 #   Performance Event Text
 #     value: "steps[?transaction_status != `null`].{_index: step_name, _value: performance_event_text}"
+#
+#   Transaction Duration
+#     value: "steps[?transaction_status != `null`].{_index: step_name, _value: duration_s}"
 #
 # T, the response time a run is held to, is NEVER sent. SL1 thresholds the
 # score against the target; it never sees a duration here. Change T, the
@@ -117,7 +135,8 @@ low_code:
 # ─── Presentations ──────────────────────────────────────────────
 #
 #   Apdex (o_<apdex>) · Apdex Target (o_<apdex_target>) · Runs Below Target
-#   · Transaction Status
+#   · Transaction Status · Transaction Duration (v0.11, seconds) ·
+#   Availability (24h) (v0.11, percent, "Show as Percent" 0-100)
 #
 # Apdex and Apdex Target on one chart show the score against the line it is
 # held to; a reader sees the gap, not just a number.
@@ -181,7 +200,7 @@ low_code:
 # message carries its link without meeting the ~128-character template limit.
 # The failure alert labels with Event Text, whose link is the failure page;
 # the Apdex alert labels with Performance Event Text, whose link is the test's
-# Performance tab (/ui/tests/<name>/performance). Neither ever carries a
+# Performance tab (/ui/t/<id>/performance since v0.28.0). Neither ever carries a
 # score, count, run id or time. Performance Event Text is byte-stable across
 # polls. Event Text names the failed run's likely cause (cause code, a fixed
 # detail code, the host and the step), so it is byte-identical across runs
@@ -191,8 +210,8 @@ low_code:
 # rises and whose message is replaced by the newest text, and the Healthy
 # policy auto-clears it whatever text it carries.
 #
-# A test name containing a single quote would break the `label=` substitution,
-# as in the Steps app.
+# The monitor sends every apostrophe in a name as a backtick (since v0.28.0),
+# because a single quote would break the `label=` substitution.
 #
 # ─── Event policies ─────────────────────────────────────────────
 #

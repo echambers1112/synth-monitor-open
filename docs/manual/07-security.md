@@ -34,6 +34,12 @@ test was trying to reach. That was accepted so that Skylar One needs no credenti
 because the host is what the operator acts on. It is never a path, query, port, IP
 address, locator or page text.
 
+Since v0.28.0 the links in those events carry a test's, SLO's or endpoint's numeric id
+(`/ui/t/12`) rather than its name, so the id is readable there too. It is a number that
+means something only to this monitor, and the page it opens needs a session. The whole-run
+row also carries the test's availability over the last 24 hours, the figure an SLO on that
+test alone would show.
+
 To narrow who can reach the SL1 paths, nginx carries a **collector allowlist**: the
 `geo $sl1_allowed` block in `nginx/nginx.conf`. It ships open. Add your collectors' CIDRs,
 set `default 0`, and rebuild the nginx image. Pair this with a firewall rule on 443.

@@ -16,7 +16,8 @@ test result changes because of one**: no run's outcome, duration, Apdex score,
 availability or SLO figure is different with endpoint checks on or off.
 
 An endpoint's identity is its host, port and protocol, never its location. Its name in
-Skylar One is fixed at creation and never changes:
+Skylar One is fixed at creation and never changes. It is the device's unique identifier;
+the device itself is named host first, without the `endpoint:` prefix (since v0.28.1):
 
 | Endpoint | Skylar One name |
 |---|---|
@@ -246,8 +247,10 @@ Each row carries the endpoint's name and key, days remaining, lifetime left, cer
 state and handshake detail, which certificate expires first, the leaf's issuer and
 SHA-256 fingerprint, days since the certificate changed, DNS state and lookup time,
 minutes since the last check, the check interval, the **number** of tests reaching it in
-the last 7 days and whether one ignores HTTPS errors. No value is ever empty: before a
-first check a state is `not_checked`, a number is `-1` and a string `none`.
+the last 7 days, whether one ignores HTTPS errors, and (since v0.28.0) an event text: the
+endpoint's name and a link to its page in the monitor, which the endpoint events carry. No
+value is ever empty: before a first check a state is `not_checked`, a number is `-1` and a
+string `none`, and without `SYNTH_PUBLIC_URL` the event text is the name alone.
 
 **What this exposes without sign-in, by decision:** every checked host name and port, with
 the figures above. An Admin-added endpoint can name an internal host no test result ever

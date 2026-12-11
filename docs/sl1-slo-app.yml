@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: SLO" (Snippet Performance)
 #
 # The readable source of truth for the SLO Dynamic Application shipped in the
-# Synthetic Monitor PowerPack (v0.9). You do not need to build this by hand:
+# Synthetic Monitor PowerPack (v0.9; v0.11 adds Event Text and percentages). You do not need to build this by hand:
 # import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
 # exists so the definition can be reviewed and diffed, and rebuilt if needed.
 # tests/unit/sl1-slo-apps.test.ts holds it to the payload.
@@ -43,6 +43,18 @@
 #   Coverage                  Performance Gauge [4]        1      coverage
 #   Key Transactions          Performance Gauge [4]        1      key_transactions
 #   Period                    Label (Always Polled) [104]  2      period
+#   Event Text                Label (Always Polled) [104]  3      event_text
+#   Availability %            Performance Gauge [4]        1      availability_pct
+#   Speed %                   Performance Gauge [4]        1      speed_pct
+#   Budget Left %             Performance Gauge [4]        1      budget_left_pct
+#   Coverage %                Performance Gauge [4]        1      coverage_pct
+#
+# v0.11 adds Event Text (the SLO's name and a link to its page on the
+# monitor, which every message carries through %L) and the four figures in
+# percent, which the Synthetic SLOs dashboard reads. Whether the charts use a
+# presentation formula over the fraction objects or point at the % objects is
+# settled in the lab build (plan KTD6), because a repointed chart keeps the
+# fraction samples it already holds.
 #
 # The SLO's name is the index, not an object: on this device it is also the
 # device's own name. The device asks for its own SLO only, so every poll
@@ -72,7 +84,7 @@ low_code:
         value: "slos[?availability != `null`].{_index: slo_name, _value: availability}"
         index: true
 
-# The other eight use the same snippet, changing only the jmespath `value:`.
+# The other thirteen use the same snippet, changing only the jmespath `value:`.
 #
 # Six fields are null when unmeasured (present, not omitted), and no SL1
 # object is ever handed a null, so each of those filters its own nulls. A
@@ -93,7 +105,13 @@ low_code:
 #   Coverage (null when nothing was expected yet)
 #     value: "slos[?coverage != `null`].{_index: slo_name, _value: coverage}"
 #
-# The other three are never null:
+#   Availability %, Speed %, Budget Left %, Coverage % (null exactly when their fraction is)
+#     value: "slos[?availability_pct != `null`].{_index: slo_name, _value: availability_pct}"
+#     value: "slos[?speed_pct != `null`].{_index: slo_name, _value: speed_pct}"
+#     value: "slos[?budget_left_pct != `null`].{_index: slo_name, _value: budget_left_pct}"
+#     value: "slos[?coverage_pct != `null`].{_index: slo_name, _value: coverage_pct}"
+#
+# The other four are never null:
 #
 #   Bad Runs (Long)
 #     value: "slos[].{_index: slo_name, _value: bad_runs_long}"
@@ -104,13 +122,17 @@ low_code:
 #   Period
 #     value: "slos[].{_index: slo_name, _value: period}"
 #
+#   Event Text
+#     value: "slos[].{_index: slo_name, _value: event_text}"
+#
 # The objectives, the owner, the description, the key transactions' names and
 # any Apdex T are NEVER sent; the route is auth-exempt and carries names and
 # figures only. Change an SLO on the monitor's SLOs page (Admin).
 #
 # Labels and legends (SL1 12.5): a Label shares a group with the object it
 # labels or with nothing, so Period sits alone in Group 2 and does not become
-# the gauges' chart legend.
+# the gauges' chart legend, and Event Text sits alone in Group 3 for the same
+# reason.
 #
 # ─── Presentations ──────────────────────────────────────────────
 #
@@ -137,20 +159,20 @@ low_code:
 # ─── Alerts ─────────────────────────────────────────────────────
 #
 #   Synth SLO: burning fast              Maintain State: Yes
-#     Formula:  o_<burn_rate_short> >= t_<burn rate multiple> and o_<burn_rate_long> >= t_<burn rate multiple> and o_<bad_runs_long> >= t_<minimum bad runs>
-#     Message:  Synthetic SLO is burning its error budget fast - see SLOs on the monitor (/ui/slos)
+#     Formula:  result(o_<burn_rate_short>, label='o_<event_text>') >= t_<burn rate multiple> and o_<burn_rate_long> >= t_<burn rate multiple> and o_<bad_runs_long> >= t_<minimum bad runs>
+#     Message:  Synthetic SLO is burning its error budget fast: %L
 #
 #   Synth SLO: burn rate back to normal  Maintain State: No
-#     Formula:  (o_<burn_rate_short> < t_<burn rate multiple> or o_<burn_rate_long> < t_<burn rate multiple> or o_<bad_runs_long> < t_<minimum bad runs>) and active(a_<burning fast>)
-#     Message:  Synthetic SLO burn rate is back to normal - see SLOs on the monitor (/ui/slos)
+#     Formula:  (result(o_<burn_rate_short>, label='o_<event_text>') < t_<burn rate multiple> or o_<burn_rate_long> < t_<burn rate multiple> or o_<bad_runs_long> < t_<minimum bad runs>) and active(a_<burning fast>)
+#     Message:  Synthetic SLO burn rate is back to normal: %L
 #
 #   Synth SLO: budget exhausted          Maintain State: Yes
-#     Formula:  o_<budget_left> <= 0
-#     Message:  Synthetic SLO has spent its error budget - see SLOs on the monitor (/ui/slos)
+#     Formula:  result(o_<budget_left>, label='o_<event_text>') <= 0
+#     Message:  Synthetic SLO has spent its error budget: %L
 #
 #   Synth SLO: budget restored           Maintain State: No
-#     Formula:  o_<budget_left> > 0 and active(a_<budget exhausted>)
-#     Message:  Synthetic SLO has error budget left again - see SLOs on the monitor (/ui/slos)
+#     Formula:  result(o_<budget_left>, label='o_<event_text>') > 0 and active(a_<budget exhausted>)
+#     Message:  Synthetic SLO has error budget left again: %L
 #
 # Every formula references only objects this application collects.
 #
@@ -170,15 +192,16 @@ low_code:
 #
 # ─── Messages and links ─────────────────────────────────────────
 #
-# The messages carry no %L. The test apps put a link into %L through an
-# `event_text` label the monitor composes with its public URL; the SLO payload
-# carries names and figures only, so there is no such field to label with,
-# and the SLO's name is not collected as an object. Each SLO is its own
-# device, named exactly the SLO, so the event's device names it. The SLO's
-# page is /ui/slos/<id>; SL1 knows only the name, so the messages point at
-# the SLOs list (/ui/slos), where the SLO is found by that name.
+# Since v0.11 every message carries %L, filled through `label=` with Event
+# Text: the SLO's name and a link to its page on the monitor,
+# `<name> - <base>/ui/slos/<id>`, at most 128 characters with the link never
+# cut. Up to v0.10 the payload had no such field and the messages pointed at
+# the SLOs list (/ui/slos), unclickable in the event console. The monitor
+# sends an apostrophe in the name as a backtick, because a single quote would
+# break the quoted `label=` substitution. Without a public URL the label is
+# the name alone.
 #
-# The messages are literal and byte-stable across polls -- no figure, count or
+# Event Text is byte-stable across polls -- no figure, count or
 # time -- so a still-open condition matches its open event instead of opening a
 # new one, which is what lets the Healthy policies auto-clear.
 #

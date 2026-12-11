@@ -19,6 +19,9 @@ All of these are set in `.env` on the monitor host. Recreate the monitor after a
 | `DEBUG_BIND_ADDRESS` | `127.0.0.1` | Interface the `debug` service publishes on |
 | `MAX_CONCURRENT_RUNS` | from the container limits | Most runs in flight at once. Unset, it is `(pids_limit − 50) ÷ 100` or `(memory − 256 MB) ÷ 450 MB`, whichever is smaller, where memory is the container's limit or, without one, the host's. A value that is not a positive whole number is logged and ignored ([Chapter 6 › Capacity](06-operating.md#capacity)) |
 | `SYNTH_WEB_VITALS` | unset (capture on) | `off` turns Web Vitals capture off for every test. Any other value is logged at start and leaves capture on. Delivered to every test whatever its `env_scope` ([Chapter 6 › Web Vitals](06-operating.md#web-vitals)) |
+| `SYNTH_TELEMETRY` | unset (on) | `off` turns runtime telemetry off in every role: nothing is measured and no `synth_telemetry` line is written, and the start-up line says `Telemetry: off`. Any other value is logged and leaves it on ([Chapter 6 › My monitor is slow, why?](06-operating.md#my-monitor-is-slow-why), [Telemetry reference](../reference/telemetry.md)) |
+| `SYNTH_TELEMETRY_EVENT_MS` | `1000` | A database operation, job or event-loop stall this long, in milliseconds, gets its own telemetry line at once. A value that is not a positive whole number is logged and ignored |
+| `SYNTH_TELEMETRY_SLOW_MS` | `100` | A database operation this long, in milliseconds, counts as `slow` in the minute line. A value that is not a positive whole number is logged and ignored |
 | `TRUSTED_PROXY_ADDRS` | the address `nginx` resolves to | Proxy addresses whose `X-Real-IP` header names the client for rate limiting and sign-in throttling. Set it only when the reverse proxy is not the bundled `nginx` service; entries that are not IP addresses are logged and ignored |
 
 ### Control plane and workers
@@ -73,6 +76,7 @@ of each test in the group, plus one whole-run row per test.
 |---|---|---|
 | `step_name` | string | The SL1 index: `{test}__{step}`, lower-case, with runs of other characters collapsed to `_`. `{test}` is the test's fixed key, not its current name: the name for a test that existed before renaming was added, `test-<id>` for one created since, so a rename never changes an index |
 | `display_name` | string | `Test > Step` |
+| `step_label` | string | What SL1 labels the step with: the step title alone when the request named one test (or a group whose only member is that test), `Test > Step` for a group of tests. Apostrophes are backticks. Since v0.28.0 |
 | `test_name` | string | The test |
 | `run_id` | number | The run this row comes from. Screenshot: `/api/runs/{run_id}/screenshot` |
 | `status` | number | `1` passed, `0` failed. On the whole-run row, `0` only when no step shows the failure |
@@ -81,16 +85,17 @@ of each test in the group, plus one whole-run row per test.
 | `http_error_count` | number | HTTP 4xx/5xx responses the page received during the run |
 | `last_run` | string | When the run started (ISO 8601, UTC) |
 | `consecutive_failures` | number | Runs in a row this **test** has not passed. Same on every row of the test |
-| `failure_url` | string or null | `<SYNTH_PUBLIC_URL>/ui/tests/<test>/latest-failure`. Null without a public URL |
-| `event_text` | string | `display_name`, plus ` - <failure_url>` when configured. On the whole-run row of a failed run with a stored likely cause, the cause follows the name: `<test> > (whole run) - <cause> <detail> on <host> at <step> - <failure_url>`, where `<step>` is the innermost failed step, with no detail or host part when there is none and *outside a named step* when no step failed. Step rows never carry it. No count, run id, time or error text, so a step row's text is byte-stable across polls and a whole-run row's changes only when the cause, its detail, its host or its step changes. At most 240 characters: over that the step is cut first, then the host, then the name; the cause code, its detail and the link are never cut |
+| `failure_url` | string or null | `<SYNTH_PUBLIC_URL>/ui/t/<test id>`, a short link that opens the test's latest failure once signed in and still works after a rename (before v0.28.0 it carried the test's name). Null without a public URL |
+| `event_text` | string | `display_name`, plus ` - <failure_url>` when configured; on the whole-run row, the test name alone instead of `display_name`. On the whole-run row of a failed run with a stored likely cause, the cause follows the name: `<test> - <cause> <detail> on <host> at <step> - <failure_url>`, where `<step>` is the innermost failed step, with no detail or host part when there is none and *outside a named step* when no step failed. Step rows never carry it. No count, run id, time or error text, so a step row's text is byte-stable across polls and a whole-run row's changes only when the cause, its detail, its host or its step changes. At most 128 characters, the length SL1 keeps of an event label: over that the step is cut first, then the host, then the name; the cause code, its detail and the link are never cut. Apostrophes in names are backticks, because SL1 pastes the text into quoted alert formulas |
 | `transaction_status` | number | **Whole-run row only.** `1` when the latest run itself passed, else `0`. The run's own status, unlike `status`, which stays `1` when a step already shows the failure |
 | `apdex` | number or null | **Whole-run row only.** The rolling Apdex score, 0 to 1, stored with the test's newest scored scheduled run. Null until an Admin sets performance defaults, and for a test that has no scored run yet |
 | `apdex_target` | number or null | **Whole-run row only.** The target that score was judged against. Null together with `apdex`. T is never sent |
 | `runs_below_target` | number | **Whole-run row only.** How many of the newest scored runs in a row scored below their own target. `0` when unscored |
-| `performance_event_text` | string | **Whole-run row only.** `display_name`, plus ` - <SYNTH_PUBLIC_URL>/ui/tests/<test>/performance` when configured. Never carries the likely cause, so it is byte-stable on every poll |
+| `performance_event_text` | string | **Whole-run row only.** The test name, plus ` - <SYNTH_PUBLIC_URL>/ui/t/<test id>/performance` when configured. Never carries the likely cause, so it is byte-stable on every poll |
 | `vitals_over_threshold` | number or null | **Whole-run row only.** How many of the newest scheduled runs in a row, within the window N, had some step's page vital above its *poor* line. Null unless an Admin switched on the test's vitals alert. Independent of Apdex scoring |
+| `availability_24h_pct` | number or null | **Whole-run row only.** The test's availability over the last 24 hours, in percent: passed scheduled attempts over all scheduled attempts, counted as an SLO counts them (no test run from a draft, no monitor problem). Null when nothing was counted. Since v0.28.0 |
 
-Step rows never carry the six whole-run fields, not even as null, so a Dynamic
+Step rows never carry the seven whole-run fields, not even as null, so a Dynamic
 Application selects whole-run rows by the presence of `transaction_status`. The
 Transactions application does exactly that.
 
@@ -141,6 +146,8 @@ It writes nothing.
 | `coverage` | number or null | Share of expected runs so far in the period that ran, capped at 1. Null when nothing was expected yet |
 | `key_transactions` | number | How many key transactions the SLO has |
 | `period` | string | `rolling` (30 days) or `month` (calendar month, in the monitor's timezone) |
+| `event_text` | string | The SLO's name, plus ` - <SYNTH_PUBLIC_URL>/ui/slos/<id>` when configured: the event message the SLO policies carry. At most 128 characters, apostrophes as backticks. Since v0.28.0 |
+| `availability_pct`, `speed_pct`, `budget_left_pct`, `coverage_pct` | number or null | The same figures in percent, two decimals; null where the fraction is null. Since v0.28.0 |
 
 Top level: `container_id`, `polled_at`, `slos`. The owner, the description, the
 objectives, the key transactions' names and any T are never sent.

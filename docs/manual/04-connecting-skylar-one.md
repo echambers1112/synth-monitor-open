@@ -287,7 +287,7 @@ Break the address instead, so no login is ever attempted:
    collects but never evaluates alerts. Within a minute or two of the poll, a **Major**
    event appears for each failing step:
 
-   > Synthetic step failed: Skylar One Journey > Log in - https://monitor.example.com/ui/tests/Skylar%20One%20Journey/latest-failure
+   > Synthetic step failed: Skylar One Journey > Log in - https://monitor.example.com/ui/t/1
 
    Its link opens the failing run with the error and screenshot. Within about 15 minutes
    (SL1's service recalculation interval), the failing Device Service and the services
@@ -454,9 +454,12 @@ Application collect and alert exactly as before.
    scheduled run or Run now of a test reaches an `https` host, or an Admin adds one.
 
 Discovery creates **one component device per endpoint**, directly under the root beside the
-test and SLO devices, of class *Synthetic Monitor | Endpoint*, named **exactly the
-endpoint's name**: `endpoint:<host>:<port>`, with `/<protocol>` for a STARTTLS endpoint
-(`endpoint:mail.example.com:587/smtp`). *Synth Monitor: Endpoint* asks the monitor for its
+test and SLO devices, of class *Synthetic Monitor | Endpoint*, named **host first**:
+`<host>:<port>`, with `/<protocol>` for a STARTTLS endpoint (`mail.example.com:587/smtp`).
+Its unique identifier is the endpoint's Skylar One name, the same with an `endpoint:`
+prefix (`endpoint:mail.example.com:587/smtp`), which never changes. A device discovered by a
+monitor before v0.28.1 is named with the prefix; it keeps collecting, and you can rename it
+host first (or turn its Preserve Hostname off to let discovery rename it). *Synth Monitor: Endpoint* asks the monitor for its
 own endpoint by the device's name every five minutes and collects:
 
 | Metric | Type | Notes |

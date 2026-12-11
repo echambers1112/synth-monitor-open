@@ -273,6 +273,7 @@ runs never appear in this response.
     {
       "step_name": "checkout_transaction__verify_sales_tax",
       "display_name": "Checkout Transaction > Verify sales tax",
+      "step_label": "Verify sales tax",
       "test_name": "Checkout Transaction",
       "run_id": 1842,
       "status": 1,
@@ -281,8 +282,8 @@ runs never appear in this response.
       "http_error_count": 0,
       "last_run": "2026-09-01T14:31:23.000Z",
       "consecutive_failures": 0,
-      "failure_url": "https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
-      "event_text": "Checkout Transaction > Verify sales tax - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure"
+      "failure_url": "https://synth.example.com/ui/t/12",
+      "event_text": "Checkout Transaction > Verify sales tax - https://synth.example.com/ui/t/12"
     }
   ]
 }
@@ -333,10 +334,16 @@ All three are present on every step, passing or failing.
   **test**: every row of that test, including its `(whole run)` row, carries
   the same value. A "failed twice in a row" alert is
   `status == 0` and `consecutive_failures >= 2`; it clears when `status == 1`.
-- **`failure_url`** (string or `null`) — a stable per-test link,
-  `<SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/latest-failure`, which
-  redirects to the test's newest failed run that was not a monitor problem, an
-  interrupted run included, the run the event text describes. It is the same on every poll. It is
+- **`step_label`** (string) — what SL1 labels the step with: the step title
+  alone when the request named one test (`?group=<test name>`, or a group whose
+  only member is the test of that name), and `<Test> > <step>` for a group of
+  tests. Apostrophes are backticks, as in `event_text`. Added in v0.28.0.
+- **`failure_url`** (string or `null`) — a short per-test link,
+  `<SYNTH_PUBLIC_URL>/ui/t/<test id>` (since v0.28.0; before, it carried the
+  test's name), which, once signed in, redirects to the test's newest failed run that was not a monitor problem, an
+  interrupted run included, the run the event text describes. It is keyed by
+  the test's id, so it keeps working after the test is renamed, and it is the
+  same on every poll. It is
   `null` — present, not omitted — when `SYNTH_PUBLIC_URL` is not configured.
 - **`event_text`** (string) — `display_name`, plus ` - <failure_url>` when a
   public URL is configured. It is meant to be the event message (for example in
@@ -347,9 +354,10 @@ All three are present on every step, passing or failing.
   below), so it is byte-identical across runs that failed the same way and
   changes only when the cause, its detail, its host or its step changes. A message that changed per run would become a
   new event under SL1 message matching and break auto-clear. It is capped at
-  240 characters (provisional, pending confirmation against SL1's message
-  field); when over the cap, the test and step names are truncated with `...`
-  and the link is never cut.
+  128 characters, the length SL1 keeps of an event's `%L` label (observed on
+  12.3 and 12.5); when over the cap, the test and step names are truncated with
+  `...` and the link is never cut. Every apostrophe in a name becomes a
+  backtick, because SL1 pastes the label into single-quoted alert formulas.
 
 #### The `(whole run)` row
 
@@ -382,12 +390,13 @@ failure is never two events:
 - **`run_id`, `test_name`, `last_run`, `http_error_count`,
   `consecutive_failures`, `failure_url`** are built exactly as for any other
   row, with the same keys and types.
-- **`event_text`** is built from this row's `display_name` as for any other
-  row, until the latest run failed with a stored likely cause. It then reads
-  `<Test> > (whole run) - <cause> <detail> on <host> at <step> - <failure_url>`:
+- **`event_text`** names the test alone (since v0.28.0; ` > (whole run)` is
+  left out, because the index and the application already say it), plus
+  ` - <failure_url>`, until the latest run failed with a stored likely cause.
+  It then reads `<Test> - <cause> <detail> on <host> at <step> - <failure_url>`:
 
   ```text
-  Checkout Transaction > (whole run) - dns ERR_NAME_NOT_RESOLVED on shop.example.com at Open page - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure
+  Checkout Transaction - dns ERR_NAME_NOT_RESOLVED on shop.example.com at Open page - https://synth.example.com/ui/t/12
   ```
 
   `<cause>` is one of `dns`, `connect`, `tls`, `http_status`, `js_error`,
@@ -399,7 +408,8 @@ failure is never two events:
   (an IP address, or anything with a path, query, port or user, is left out);
   `<step>` is the innermost failed step, or the words `outside a named step`
   replace ` at <step>`. Over the cap the step is cut first, then the host,
-  then the name; the cause code, its detail and the link are never cut. A
+  then the name; the cause code, its detail and the link are never cut, and
+  when the name is cut to nothing the text is the cause and the link. A
   passed run, and a failed run with no stored cause, read exactly as before.
   Skylar One rolls a changed message into the open event: the event keeps
   its id, its count rises and its message is replaced by the newest text,
@@ -425,6 +435,7 @@ alerts read none of them.
 {
   "step_name": "checkout_transaction__whole_run",
   "display_name": "Checkout Transaction > (whole run)",
+  "step_label": "(whole run)",
   "test_name": "Checkout Transaction",
   "run_id": 1842,
   "status": 1,
@@ -433,14 +444,15 @@ alerts read none of them.
   "http_error_count": 0,
   "last_run": "2026-09-01T14:31:23.000Z",
   "consecutive_failures": 0,
-  "failure_url": "https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
-  "event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/latest-failure",
+  "failure_url": "https://synth.example.com/ui/t/12",
+  "event_text": "Checkout Transaction - https://synth.example.com/ui/t/12",
   "transaction_status": 1,
   "apdex": 0.8125,
   "apdex_target": 0.85,
   "runs_below_target": 3,
-  "performance_event_text": "Checkout Transaction > (whole run) - https://synth.example.com/ui/tests/Checkout%20Transaction/performance",
-  "vitals_over_threshold": null
+  "performance_event_text": "Checkout Transaction - https://synth.example.com/ui/t/12/performance",
+  "vitals_over_threshold": null,
+  "availability_24h_pct": 99.31
 }
 ```
 
@@ -468,14 +480,20 @@ alerts read none of them.
   reach back. The "Apdex below target" alert is `runs_below_target >= K`, with
   K a threshold on that Dynamic Application (default 3). Slow is not failed
   (KD4): this count is independent of `consecutive_failures` and of `status`.
-- **`performance_event_text`** (string) — `display_name`, plus
-  ` - <SYNTH_PUBLIC_URL>/ui/tests/<URL-encoded test name>/performance` (the
+- **`performance_event_text`** (string) — the test name, plus
+  ` - <SYNTH_PUBLIC_URL>/ui/t/<test id>/performance` (a short link to the
   test's Performance tab) when a public URL is configured. It is the message
   of the "Apdex below target" alert and follows the same rule as `event_text`:
   no score, count or time, and never the likely cause, so it is byte-identical
   on every poll whatever the score does, and a stable message is what lets the event auto-clear. Capped
   like `event_text`; the link is never cut. Without a public URL it is the
-  `display_name` alone.
+  test name alone.
+- **`availability_24h_pct`** (number or `null`, since v0.28.0) — the test's
+  availability over the last 24 hours, in percent to two decimals: passed
+  scheduled attempts ÷ scheduled attempts, over the 24 UTC hours ending with
+  the current one, counted exactly as SLO availability counts them (no trial,
+  no monitor problem). `null` — present, not omitted — when nothing was
+  counted; a Dynamic Application filters it in jmespath, as for `apdex`.
 - **`vitals_over_threshold`** (number or `null`, schema 19) — how many of the
   newest **scheduled** runs in a row, counting from the newest and capped at
   the deployment's window N, were *over*: some top-level step's median value
@@ -1815,11 +1833,22 @@ Shaped for jmespath with `index: true`, indexed by `slo_name`.
       "bad_runs_long": 1,
       "coverage": 1,
       "key_transactions": 2,
-      "period": "rolling"
+      "period": "rolling",
+      "event_text": "Online store - https://synth.example.com/ui/slos/3",
+      "availability_pct": 99.81,
+      "speed_pct": null,
+      "budget_left_pct": 62,
+      "coverage_pct": 100
     }
   ]
 }
 ```
+
+`event_text` (since v0.28.0) is the SLO's name and a link to its page, the event message
+SL1's SLO policies carry through `%L`. It follows the rules of the other event texts: at
+most 128 characters, the name shortened before the link is cut, apostrophes as backticks,
+and the name alone without `SYNTH_PUBLIC_URL`. The `_pct` fields (since v0.28.0) are the
+fractions times 100 to two decimals, null where the fraction is null.
 
 Fractions are 0 to 1, except `budget_left`, which goes below 0 when overspent. The burn
 rates are multiples of the rate that would spend the budget exactly over the period, over
@@ -1923,7 +1952,7 @@ with `index: true`, indexed by `endpoint_key`.
   "polled_at": "2026-11-28T09:10:00.000Z",
   "endpoints": [
     {
-      "endpoint_name": "endpoint:shop.example.com:443",
+      "endpoint_name": "shop.example.com:443",
       "endpoint_key": "endpoint:shop.example.com:443",
       "days_remaining": 41,
       "lifetime_left_percent": 46,
@@ -1938,14 +1967,17 @@ with `index: true`, indexed by `endpoint_key`.
       "minutes_since_check": 3,
       "interval_minutes": 15,
       "tests_using": 2,
-      "ignores_https_errors": 0
+      "ignores_https_errors": 0,
+      "event_text": "shop.example.com:443 - https://synth.example.com/ui/endpoints/4"
     }
   ]
 }
 ```
 
 No value is ever empty: before a first check a state is `not_checked`, a number is `-1`
-and a string `none`. Checked from several locations, the certificate fields come from
+and a string `none`. `event_text` (since v0.28.0) is the endpoint's name and a link to its
+page, built like every other event text (at most 128 characters, the link never cut), and
+the name alone without `SYNTH_PUBLIC_URL`. Checked from several locations, the certificate fields come from
 the location whose certificate is worst, the DNS fields from the one whose DNS is worst,
 and `minutes_since_check` from the one checked longest ago. `tests_using` counts the tests
 that reached the endpoint in the last 7 days, never naming them. A resolved address, a

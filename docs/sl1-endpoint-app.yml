@@ -1,7 +1,8 @@
 # SL1 Dynamic Application: "Synth Monitor: Endpoint" (Snippet Performance)
 #
 # The readable source of truth for the endpoint Dynamic Application, shipped
-# in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1. This file exists
+# in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1 (v0.11 adds Event
+# Text and links every message through %L). This file exists
 # so the definition can be reviewed and diffed, and rebuilt if needed. tests/unit/sl1-endpoint-apps.test.ts
 # holds it to the payload and replays its alert formulas.
 #
@@ -67,6 +68,7 @@
 #   Issuer                    Label (Always Polled) [104]  5      cert_issuer
 #   Fingerprint               Label (Always Polled) [104]  6      cert_fingerprint
 #   DNS State                 Label (Always Polled) [104]  7      dns_state
+#   Event Text                Label (Always Polled) [104]  8      event_text
 #
 # The endpoint's SL1 name is the index, not an object: on this device it is
 # also the device's own name. The device asks for its own endpoint only, so
@@ -85,7 +87,7 @@ low_code:
         value: "endpoints[].{_index: endpoint_key, _value: days_remaining}"
         index: true
 
-# The other thirteen use the same snippet, changing only the jmespath `value:`.
+# The other fourteen use the same snippet, changing only the jmespath `value:`.
 #
 # NO VALUE IS EVER EMPTY OR NULL, including before the first check, so no
 # object filters its rows. Before a first check the route sends a state of
@@ -137,6 +139,11 @@ low_code:
 #   DNS State (ok, resolver_fault, nxdomain, no_answer, servfail, timeout,
 #   not_applicable for an IP address, or not_checked)
 #     value: "endpoints[].{_index: endpoint_key, _value: dns_state}"
+#
+#   Event Text (v0.11: the SL1 name and a link to the endpoint's page on the
+#   monitor, `<name> - <base>/ui/endpoints/<id>`, at most 128 characters;
+#   the name alone without a public URL; never empty)
+#     value: "endpoints[].{_index: endpoint_key, _value: event_text}"
 #
 # Days Remaining and Lifetime Left are of the certificate in the served chain
 # that expires FIRST, which Expiring Certificate names: a leaf valid for 60
@@ -190,60 +197,60 @@ low_code:
 # never fires (verified on 12.5.5 for Monitor Health). Numbers are not.
 #
 #   Synth endpoint: certificate expiring (Minor)      Maintain State: Yes
-#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<minor expiry days> and o_<lifetime_left_percent> <= t_<minor lifetime percent> and (o_<days_remaining> > t_<major expiry days> or o_<lifetime_left_percent> > t_<major lifetime percent>) and o_<days_remaining> > t_<critical expiry days>
-#     Message:  Synthetic endpoint certificate expires within 30 days - see Endpoints on the monitor
+#     Formula:  result('o_<cert_state>', label='o_<event_text>') != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<minor expiry days> and o_<lifetime_left_percent> <= t_<minor lifetime percent> and (o_<days_remaining> > t_<major expiry days> or o_<lifetime_left_percent> > t_<major lifetime percent>) and o_<days_remaining> > t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 30 days: %L
 #
 #   Synth endpoint: certificate expiring (Major)      Maintain State: Yes
-#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<major expiry days> and o_<lifetime_left_percent> <= t_<major lifetime percent> and o_<days_remaining> > t_<critical expiry days>
-#     Message:  Synthetic endpoint certificate expires within 14 days - see Endpoints on the monitor
+#     Formula:  result('o_<cert_state>', label='o_<event_text>') != 'not_checked' and o_<days_remaining> >= 0 and o_<lifetime_left_percent> >= 0 and o_<days_remaining> <= t_<major expiry days> and o_<lifetime_left_percent> <= t_<major lifetime percent> and o_<days_remaining> > t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 14 days: %L
 #
 #   Synth endpoint: certificate expiring (Critical)   Maintain State: Yes
-#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> >= 0 and o_<days_remaining> <= t_<critical expiry days>
-#     Message:  Synthetic endpoint certificate expires within 7 days - see Endpoints on the monitor
+#     Formula:  result('o_<cert_state>', label='o_<event_text>') != 'not_checked' and o_<days_remaining> >= 0 and o_<days_remaining> <= t_<critical expiry days>
+#     Message:  Synthetic endpoint certificate expires within 7 days: %L
 #
 #   Synth endpoint: certificate expiry back to normal  Maintain State: No
-#     Formula:  'o_<cert_state>' != 'not_checked' and o_<days_remaining> > t_<critical expiry days> and (o_<days_remaining> > t_<minor expiry days> or o_<lifetime_left_percent> > t_<minor lifetime percent>) and (active(a_<certificate expiring (Minor)>) or active(a_<certificate expiring (Major)>) or active(a_<certificate expiring (Critical)>))
-#     Message:  Synthetic endpoint certificate is no longer near expiry - see Endpoints on the monitor
+#     Formula:  result('o_<cert_state>', label='o_<event_text>') != 'not_checked' and o_<days_remaining> > t_<critical expiry days> and (o_<days_remaining> > t_<minor expiry days> or o_<lifetime_left_percent> > t_<minor lifetime percent>) and (active(a_<certificate expiring (Minor)>) or active(a_<certificate expiring (Major)>) or active(a_<certificate expiring (Critical)>))
+#     Message:  Synthetic endpoint certificate is no longer near expiry: %L
 #
 #   Synth endpoint: certificate problem               Maintain State: Yes
-#     Formula:  'o_<cert_state>' != 'ok' and 'o_<cert_state>' != 'accepted' and 'o_<cert_state>' != 'not_checked'
-#     Message:  Synthetic endpoint certificate failed its check - see Endpoints on the monitor
+#     Formula:  result('o_<cert_state>', label='o_<event_text>') != 'ok' and 'o_<cert_state>' != 'accepted' and 'o_<cert_state>' != 'not_checked'
+#     Message:  Synthetic endpoint certificate failed its check: %L
 #
 #   Synth endpoint: certificate problem cleared       Maintain State: No
-#     Formula:  ('o_<cert_state>' == 'ok' or 'o_<cert_state>' == 'accepted') and active(a_<certificate problem>)
-#     Message:  Synthetic endpoint certificate passes its check again - see Endpoints on the monitor
+#     Formula:  (result('o_<cert_state>', label='o_<event_text>') == 'ok' or 'o_<cert_state>' == 'accepted') and active(a_<certificate problem>)
+#     Message:  Synthetic endpoint certificate passes its check again: %L
 #
 #   Synth endpoint: name not found                    Maintain State: Yes
-#     Formula:  'o_<dns_state>' == 'nxdomain' or 'o_<dns_state>' == 'no_answer'
-#     Message:  Synthetic endpoint name does not resolve - see Endpoints on the monitor
+#     Formula:  result('o_<dns_state>', label='o_<event_text>') == 'nxdomain' or 'o_<dns_state>' == 'no_answer'
+#     Message:  Synthetic endpoint name does not resolve: %L
 #
 #   Synth endpoint: name found again                  Maintain State: No
-#     Formula:  ('o_<dns_state>' == 'ok' or 'o_<dns_state>' == 'resolver_fault' or 'o_<dns_state>' == 'not_applicable') and active(a_<name not found>)
-#     Message:  Synthetic endpoint name resolves again - see Endpoints on the monitor
+#     Formula:  (result('o_<dns_state>', label='o_<event_text>') == 'ok' or 'o_<dns_state>' == 'resolver_fault' or 'o_<dns_state>' == 'not_applicable') and active(a_<name not found>)
+#     Message:  Synthetic endpoint name resolves again: %L
 #
 #   Synth endpoint: DNS lookup failing                Maintain State: Yes
-#     Formula:  'o_<dns_state>' == 'resolver_fault' or 'o_<dns_state>' == 'servfail' or 'o_<dns_state>' == 'timeout'
-#     Message:  Synthetic endpoint DNS lookup is failing - see Endpoints on the monitor
+#     Formula:  result('o_<dns_state>', label='o_<event_text>') == 'resolver_fault' or 'o_<dns_state>' == 'servfail' or 'o_<dns_state>' == 'timeout'
+#     Message:  Synthetic endpoint DNS lookup is failing: %L
 #
 #   Synth endpoint: DNS lookup recovered              Maintain State: No
-#     Formula:  ('o_<dns_state>' == 'ok' or 'o_<dns_state>' == 'not_applicable') and active(a_<DNS lookup failing>)
-#     Message:  Synthetic endpoint DNS lookup answers again - see Endpoints on the monitor
+#     Formula:  (result('o_<dns_state>', label='o_<event_text>') == 'ok' or 'o_<dns_state>' == 'not_applicable') and active(a_<DNS lookup failing>)
+#     Message:  Synthetic endpoint DNS lookup answers again: %L
 #
 #   Synth endpoint: DNS lookup slow                   Maintain State: Yes
-#     Formula:  'o_<dns_state>' == 'ok' and o_<dns_lookup_ms> >= t_<slow lookup ms>
-#     Message:  Synthetic endpoint DNS lookup is slow - see Endpoints on the monitor
+#     Formula:  result('o_<dns_state>', label='o_<event_text>') == 'ok' and o_<dns_lookup_ms> >= t_<slow lookup ms>
+#     Message:  Synthetic endpoint DNS lookup is slow: %L
 #
 #   Synth endpoint: DNS lookup fast again             Maintain State: No
-#     Formula:  ('o_<dns_state>' != 'ok' or o_<dns_lookup_ms> < t_<slow lookup ms>) and active(a_<DNS lookup slow>)
-#     Message:  Synthetic endpoint DNS lookup is fast again - see Endpoints on the monitor
+#     Formula:  (result('o_<dns_state>', label='o_<event_text>') != 'ok' or o_<dns_lookup_ms> < t_<slow lookup ms>) and active(a_<DNS lookup slow>)
+#     Message:  Synthetic endpoint DNS lookup is fast again: %L
 #
 #   Synth endpoint: not being checked                 Maintain State: Yes
-#     Formula:  o_<minutes_since_check> > t_<missed intervals> * o_<interval_minutes>
-#     Message:  Synthetic endpoint is not being checked - see Endpoints on the monitor
+#     Formula:  result(o_<minutes_since_check>, label='o_<event_text>') > t_<missed intervals> * o_<interval_minutes>
+#     Message:  Synthetic endpoint is not being checked: %L
 #
 #   Synth endpoint: being checked again               Maintain State: No
-#     Formula:  o_<minutes_since_check> <= t_<missed intervals> * o_<interval_minutes> and active(a_<not being checked>)
-#     Message:  Synthetic endpoint is being checked again - see Endpoints on the monitor
+#     Formula:  result(o_<minutes_since_check>, label='o_<event_text>') <= t_<missed intervals> * o_<interval_minutes> and active(a_<not being checked>)
+#     Message:  Synthetic endpoint is being checked again: %L
 #
 # Every formula references only objects this application collects.
 #
@@ -293,14 +300,18 @@ low_code:
 #
 # ─── Messages and links ─────────────────────────────────────────
 #
-# The messages carry no %L and no figure, count, state or time. Each endpoint
-# is its own device, named exactly its SL1 name, so the event's device names
-# it; its state and figures are on that device's collection, and its page on
-# the monitor's Endpoints page shows which location and resolver saw what.
+# Since v0.11 every message carries %L, filled through `label=` with Event
+# Text: the endpoint's SL1 name and a link to its page on the monitor, which
+# shows which location and resolver saw what. The label rides on the first
+# term of each formula, in the quoted form Monitor Health proved for a string
+# Label (`result('o_<x>', label=...)`). Up to v0.10 the messages pointed at
+# the Endpoints page in words, with no link. The monitor sends an apostrophe
+# in the name as a backtick, because a single quote would break the quoted
+# substitution. The messages carry no figure, count, state or time.
 # The figures in the expiry messages are the defaults: a deployment that
 # changes the thresholds edits those messages too.
 #
-# The messages are literal and byte-stable across polls, so a still-open
+# Event Text and the messages are byte-stable across polls, so a still-open
 # condition matches its open event instead of opening a new one, which is
 # what lets the Healthy policies auto-clear.
 #

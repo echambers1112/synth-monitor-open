@@ -4,6 +4,46 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.28.1
+
+This release also carries v0.26.2, v0.27.0 and v0.28.0, which were not released on their
+own. If you are upgrading from v0.26.1, everything below is new to you.
+
+**PowerPack 0.10 is still the current PowerPack.** It is the same file as in v0.26.1
+(the checksum is unchanged) and keeps collecting this release unchanged: every change to
+what Skylar One reads is additive.
+
+What changed in the monitor:
+
+- **No more slow pages or nightly stalls on a busy monitor** (v0.26.2). Status pages and
+  Skylar One's polls no longer scan whole tables, and the nightly cleanup no longer pauses
+  the monitor for minutes. The two missing indexes are built on the first start, which
+  takes seconds; on a large database the first start is a little slower than usual.
+- **Diagnostics in the box** (v0.26.2, v0.27.0). `scripts/support/synth-diag.sh` collects
+  what support needs into one archive, and the monitor writes a one-line summary of its
+  own timings every minute (*My monitor is slow, why?* in Chapter 6). Set
+  `SYNTH_TELEMETRY=off` to turn the lines off.
+- **Event links survive a rename** (v0.28.0). Links in Skylar One events now carry the
+  test's number, `https://<monitor>/ui/t/12`, instead of its name. Links in events raised
+  before still open.
+- **Event texts fit Skylar One's 128-character label** with the link whole, and an
+  apostrophe in a name reaches Skylar One as a backtick, because an apostrophe stops an
+  alert raising or clearing. An open event takes the new text at the first poll after the
+  upgrade: same event, its count rises, message replaced. No event opens twice.
+- **New fields for the next PowerPack** (v0.28.0): a step label, 24-hour availability per
+  test, event texts and percentages for SLOs and endpoints (Chapter 8, *The SL1 payload*).
+  PowerPack 0.10 ignores them.
+- **Endpoint devices are named host first** (v0.28.1): `shop.example.com:443` instead of
+  `endpoint:shop.example.com:443`. Existing endpoint devices keep their name and keep
+  collecting; turn *Preserve Hostname* off on one, or rename it, to change it.
+
+**The database stays at schema 32**, as in v0.26.1: nothing migrates. Back up `data/`
+first all the same. Rolling back to v0.26.1 is choosing its tag (`SYNTH_VERSION=v0.26.1`
+in `.env`); an endpoint device already renamed host first then stops collecting until it
+is renamed back.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
 ## v0.26.1
 
 This release also carries v0.26.0, which was not released on its own. If you are upgrading

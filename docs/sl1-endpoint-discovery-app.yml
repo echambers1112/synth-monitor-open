@@ -94,10 +94,13 @@
 #   Group:                1
 #   Component Identifier: Device Name
 #
-# The component device's name (%N) is the endpoint's SL1 name,
-# `endpoint:<host>:<port>` for direct TLS and `endpoint:<host>:<port>/<protocol>`
-# for a STARTTLS one, e.g. `endpoint:mail.example.com:587/smtp`. An IPv6 host
-# is bracketed: `endpoint:[2001:db8::1]:443`.
+# The component device's name (%N, `endpoint_name`) is host first since monitor
+# v0.28.1: `<host>:<port>` for direct TLS and `<host>:<port>/<protocol>` for a
+# STARTTLS one, e.g. `mail.example.com:587/smtp`; an IPv6 host is bracketed,
+# `[2001:db8::1]:443`. Its unique identifier (%U, `endpoint_key`) is the SL1
+# name, the same with an `endpoint:` prefix, which keeps an endpoint from a test
+# or SLO device and never changes. The endpoint route accepts either spelling,
+# so a device discovered before v0.28.1 (named `endpoint:…`) keeps collecting.
 
 low_code:
   version: 2
@@ -157,7 +160,7 @@ low_code:
 #     "polled_at": "2026-11-28T12:00:00.000Z",
 #     "endpoints": [
 #       {
-#         "endpoint_name": "endpoint:shop.example.com:443",
+#         "endpoint_name": "shop.example.com:443",
 #         "endpoint_key": "endpoint:shop.example.com:443",
 #         "days_remaining": 25,
 #         "lifetime_left_percent": 28,
@@ -165,7 +168,7 @@ low_code:
 #         ...
 #       },
 #       {
-#         "endpoint_name": "endpoint:mail.example.com:587/smtp",
+#         "endpoint_name": "mail.example.com:587/smtp",
 #         "endpoint_key": "endpoint:mail.example.com:587/smtp",
 #         ...
 #       }
@@ -174,9 +177,9 @@ low_code:
 #
 # For that poll the objects return:
 #
-#   endpoint:shop.example.com:443       ->  endpoint:shop.example.com:443       (Device Name)
+#   endpoint:shop.example.com:443       ->  shop.example.com:443                (Device Name)
 #   endpoint:shop.example.com:443       ->  endpoint:shop.example.com:443       (Unique Identifier)
-#   endpoint:mail.example.com:587/smtp  ->  endpoint:mail.example.com:587/smtp  (Device Name)
+#   endpoint:mail.example.com:587/smtp  ->  mail.example.com:587/smtp           (Device Name)
 #   endpoint:mail.example.com:587/smtp  ->  endpoint:mail.example.com:587/smtp  (Unique Identifier)
 #
 # so SL1 creates (or confirms) two "Synthetic Monitor | Endpoint" devices

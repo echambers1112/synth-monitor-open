@@ -5,19 +5,19 @@ services:
   # SYNTH_VERSION (in the shell, or in .env) to run another one you have
   # loaded, which is how a rollback picks the previous release.
   nginx:
-    image: scilo-synth-monitor-nginx:${SYNTH_VERSION:-v0.26.1}
+    image: scilo-synth-monitor-nginx:${SYNTH_VERSION:-v0.28.1}
     build: !reset null
 
   monitor:
-    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.28.1}
     build: !reset null
 
   # The maintenance services. Their profile is set in docker-compose.yml, so a
   # bare `up -d` starts only monitor and nginx with or without this file.
   debug:
-    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.28.1}
     build: !reset null
 
   shell:
-    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.26.1}
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.28.1}
     build: !reset null

@@ -445,7 +445,7 @@ the password, for the lockout reason above.
    Now* in Skylar One collects but never raises events. A minute or two after the poll, a
    **Major** event appears:
 
-   > Synthetic step failed: Skylar One Journey > Log in - https://monitor-host.example.com/ui/tests/Skylar%20One%20Journey/latest-failure
+   > Synthetic step failed: Skylar One Journey > Log in - https://monitor-host.example.com/ui/t/1
 
 **Check:** the event's link opens the failing run in the monitor, with the error and a
 screenshot of what the browser saw. The **Synthetic Tester** device raises nothing: the

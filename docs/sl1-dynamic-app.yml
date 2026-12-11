@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: Steps" (Snippet Performance)
 #
 # The readable source of truth for the Steps Dynamic Application shipped in the
-# Synthetic Monitor PowerPack (v0.6). You do not need to build this by hand:
+# Synthetic Monitor PowerPack (v0.6; v0.11 changes below). You do not need to build this by hand:
 # import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
 # exists so the definition can be reviewed and diffed, and rebuilt if needed.
 #
@@ -42,12 +42,17 @@
 #
 #   Object                 Class                        Group  _value field
 #   Duration               Performance Gauge [4]        1      duration_s
-#   Step Name              Label (Always Polled) [104]  1      display_name
+#   Step Name              Label (Always Polled) [104]  1      step_label
 #   Status                 Performance Gauge [4]        1      status
 #   Consecutive Failures   Performance Gauge [4]        1      consecutive_failures
 #   Event Text             Label (Always Polled) [104]  2      event_text
 #
-# All five use the same snippet argument, changing only `_value`. Duration:
+# All five use the same snippet argument, changing only `_value`. Since v0.11
+# every object selects STEP ROWS ONLY: `transaction_status == \`null\`` drops
+# the `(whole run)` row, whose duration is charted by the Transactions app's
+# Transaction Duration instead (a 23-second run flattened sub-second steps on
+# one axis) and whose failure the Transactions app's "transaction failed"
+# already raises. Duration:
 
 low_code:
   version: 2
@@ -57,12 +62,30 @@ low_code:
         verify: false
     - json
     - jmespath:
-        value: "steps[].{_index: step_name, _value: duration_s}"
+        value: "steps[?transaction_status == `null`].{_index: step_name, _value: duration_s}"
         index: true
 
+# The other four, changing only the field:
+#
+#   Step Name
+#     value: "steps[?transaction_status == `null`].{_index: step_name, _value: step_label}"
+#
+#   Status
+#     value: "steps[?transaction_status == `null`].{_index: step_name, _value: status}"
+#
+#   Consecutive Failures
+#     value: "steps[?transaction_status == `null`].{_index: step_name, _value: consecutive_failures}"
+#
+#   Event Text
+#     value: "steps[?transaction_status == `null`].{_index: step_name, _value: event_text}"
+#
 # Every object is indexed by `step_name` (`{test}__{step}`), so SL1 pairs them
-# per step. Each test also has a `{test}__whole_run` index, which fails only
-# when the run failed outside every named step (see docs/api.md).
+# per step. Up to v0.10 each test also had a `{test}__whole_run` index here;
+# v0.11 leaves it to the Transactions app (see docs/api.md).
+#
+# Step Name reads `step_label` (v0.11): the step title alone on a test device,
+# which already names the test, and `test > step` on a group device. Up to
+# v0.10 it read `display_name`, which repeated the test name on every chart.
 #
 # Labels and legends (SL1 12.5): ONE Label object per group is enough. No
 # Collection Label group or presentation linkage is needed. That is why Event
@@ -112,7 +135,9 @@ low_code:
 # Now shows the evaluated form, e.g.
 #   result(13.51, label='Skylar One Journey > (whole run)') > 10.0
 #     and 'whole run' not in 'Skylar One Journey > (whole run)'   -> not triggered
-# A test or step name containing a single quote would break that substitution.
+# The monitor sends every apostrophe in a name, in `step_label` and in
+# `event_text` as a backtick, because a single quote would end the quoted
+# literal and break the substitution.
 #
 # `label=` puts event_text (test > step - link) into %L, across groups, so the
 # message carries the link without hitting the ~128-character template limit.
