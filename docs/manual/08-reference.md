@@ -114,6 +114,20 @@ non-alphanumerics turned into `-`, and the **single** matching group is used. Wi
 group, the value is tried the same way as a test's name, and then as a renamed test's old
 name. No match, or two matches, returns no steps.
 
+**A test at more than one location** (a control plane, schema 33). The test's own device
+stands for its home location and returns the home's runs only. Each added location has a
+device named `<test> @ <location>`, tried after every other match, which returns that
+location's runs only; its rows' `display_name` starts with that device name, its
+`step_name` ends with the location's key (`checkout__open_page__loc_1__net_3`) and its
+`failure_url` ends `?location=<key>`. A group device returns each location of a test as
+its own rows. On the whole-run row of such a test, `event_text` says `from <home>` on the
+home device, and after a failed run's cause it lists what the other locations' runs from
+the same slot did: `passes from`, `also fails from`, `could not test from` or `no result
+from`, by display name, leaving out a location whose run has not arrived yet. Over the cap
+the step is cut first, then the comparison shortens to counts (`passes from 1 of 2 other
+locations`). A test at one location reads exactly as before. Examples:
+[`api.md`](../api.md#a-test-at-more-than-one-location).
+
 `GET /api/monitor/status` (no sign-in, no group) returns one entry per test:
 `test_name`, `test_key` (the test's fixed key, as in `step_name`; discovery identifies
 each test device by it from PowerPack v0.10), `monitor_state` (`ok` · `stale` · `vault_unreachable` ·
@@ -124,6 +138,28 @@ each test device by it from PowerPack v0.10), `monitor_state` (`ok` · `stale` �
 and on a control plane `awaiting_worker` · `worker_lost` · `unplaceable` · `lease_lapsed` ·
 `buffer_overflow` · `vault_blocked_on_worker`),
 `last_run` and `seconds_since_last_run` (the last application run; a monitor problem is not one).
+On a control plane it also returns `locations[]` (`location_name`, and `location_key` as
+`location:<key>`), one entry per location a test runs from, and a row per location added
+to a test, named `<test> @ <location>` with `test_key` `<test key>@<location key>`. A
+removed home location reads `ok` with detail `location_removed`.
+`?location=<location name>` returns that location's rows only.
+
+Since schema 34, for PowerPack v0.12's device tree, every field above is unchanged and
+the answer adds, in both roles, `containers[]` (`container_name`, and `container_key`
+`container:tests`, `container:slos`, `container:endpoints`, plus `container:workers` on a
+control plane) and `applications[]` (`application_name`, and `application_key`
+`application:<id>`, one per Application a test has, plus `application:undeclared`, named
+Undeclared, while a test has none), and on a control plane `workers[]` (`device_name`
+`<location> worker <id>`, `worker_key` `worker:<id>`, `location_name`, `last_seen`,
+`seconds_since_last_seen`, `reported_cap`, `reported_version`; null where not known). An
+all-in-one monitor still sends no `locations[]` at the root.
+`?application=<application:<id> or application:undeclared>` returns that Application's
+`locations[]` (a name, former name or Undeclared also answers), keyed
+`location:<location key>@application:<id>` (on an all-in-one monitor, one row keyed with
+`_local` and named the Admin-set location name, else *This monitor*).
+`?location=` with such a key returns that Application's `tests[]` rows at that location.
+`?worker=<worker:<id> or device name>` returns that worker's row. An unknown value returns
+an empty list.
 
 Full detail: [`api.md`](../api.md#sl1-integration).
 
@@ -158,18 +194,20 @@ definition change, kept after its SLO is deleted) and `run_availability_counts` 
 and hour: scheduled attempts, passed and failed; 400 days, deleted with the test). No SLO
 figure is stored: each is computed from the counts when it is read.
 
-## PowerPack contents (v0.10)
+## PowerPack contents (v0.12)
 
-v0.10 is the current file. It contains everything in the tables below: what v0.6 and
-v0.7 added, then discovery (v0.8), then SLO devices (v0.9), then endpoint devices and
-discovery by the test's fixed key (v0.10). v0.9.1 had the same content as v0.9, built on
-SL1 12.3.
+v0.12 is the current file, `Synthetic_Monitor_Version-0_12.em7pp`, with 16 Dynamic
+Applications. It contains everything in the tables below: what v0.6 and v0.7 added, then
+discovery (v0.8), then SLO devices (v0.9), then endpoint devices and discovery by the
+test's fixed key (v0.10), then the device tree (v0.12). v0.9.1 had the same content as
+v0.9, built on SL1 12.3. v0.11 was never released: the changes prepared for it ship in
+v0.12, and the tables show them.
 
 | Type | Name | Notes |
 |---|---|---|
-| Dynamic Application | Synth Monitor: Steps | Snippet Performance, 5 min. Objects: Duration, Step Name, Status, Consecutive Failures (group 1), Event Text (group 2). Definition: [`sl1-dynamic-app.yml`](../sl1-dynamic-app.yml) |
+| Dynamic Application | Synth Monitor: Steps | Snippet Performance, 5 min, step rows only (from v0.12; earlier versions also had a `whole_run` index). Objects: Duration, Step Name (`step_label` from v0.12), Status, Consecutive Failures (group 1), Event Text (group 2). Definition: [`sl1-dynamic-app.yml`](../sl1-dynamic-app.yml) |
 | Dynamic Application | Synth Monitor: Monitor Health | Snippet Configuration, 5 min. Objects: Test Name, Monitor State, Monitor Detail, Seconds Since Last Run. Definition: [`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml) |
-| Dynamic Application | Synth Monitor: Transactions | Snippet Performance, 5 min, whole-run rows only. Objects: Transaction Status, Apdex, Apdex Target, Runs Below Target, Consecutive Failures, Vitals Over Threshold (group 1), Event Text (group 2), Performance Event Text (group 3). Definition: [`sl1-transactions-app.yml`](../sl1-transactions-app.yml) |
+| Dynamic Application | Synth Monitor: Transactions | Snippet Performance, 5 min, whole-run rows only. Objects: Transaction Status, Apdex, Apdex Target, Runs Below Target, Consecutive Failures, Vitals Over Threshold, Transaction Duration and Availability (24h) (both from v0.12) (group 1), Event Text (group 2), Performance Event Text (group 3). Definition: [`sl1-transactions-app.yml`](../sl1-transactions-app.yml) |
 | Threshold | Slow step (s) | On *Synth Monitor: Steps*. Decimal, default **10**, overridable per device |
 | Threshold | Runs below target (K) | On *Synth Monitor: Transactions*. Integer, default **3**, overridable per device |
 | Alerts | 14 | Step failed (2 in a row) / recovered · step slow / back under threshold · test stale / back on schedule · vault unreachable / reachable again · transaction failed (2 in a row) / recovered · Apdex below target (K in a row, not while failing) / back on target · page vitals poor (K in a row, not while failing; tests with the vitals alert on) / recovered |
@@ -188,7 +226,7 @@ v0.9 adds SLO devices, and changes nothing above:
 | Type | Name | Notes |
 |---|---|---|
 | Dynamic Application | Synth Monitor: SLO Discovery | Snippet Configuration, 15 min, on the root device. Objects: SLO Name (Device Name), SLO ID (Unique Identifier, `slo:<name>`). Definition: [`sl1-slo-discovery-app.yml`](../sl1-slo-discovery-app.yml) |
-| Dynamic Application | Synth Monitor: SLO | Snippet Performance, 5 min, on each SLO device. Objects: Availability, Speed, Budget Left, Burn Rate (Short), Burn Rate (Long), Bad Runs (Long), Coverage, Key Transactions (group 1), Period (group 2). Definition: [`sl1-slo-app.yml`](../sl1-slo-app.yml) |
+| Dynamic Application | Synth Monitor: SLO | Snippet Performance, 5 min, on each SLO device. Objects: Availability, Speed, Budget Left, Burn Rate (Short), Burn Rate (Long), Bad Runs (Long), Coverage, Key Transactions, and from v0.12 Availability %, Speed %, Budget Left %, Coverage % (group 1), Period (group 2), Event Text (group 3, from v0.12). Definition: [`sl1-slo-app.yml`](../sl1-slo-app.yml) |
 | Device class | Synthetic Monitor \| SLO | One per SLO, aligned *Synth Monitor: SLO*. *Synthetic Monitor \| Monitor* also aligns *SLO Discovery* |
 | Threshold | Burn rate multiple (K) | On *Synth Monitor: SLO*. Integer, default **6**, overridable per device |
 | Threshold | Minimum bad runs (M) | On *Synth Monitor: SLO*. Integer, default **3**, overridable per device |
@@ -201,12 +239,48 @@ changes nothing else above. It is built on SL1 12.3.1, so it installs on 12.3 an
 | Type | Name | Notes |
 |---|---|---|
 | Dynamic Application | Synth Monitor: Endpoint Discovery | Snippet Configuration, 15 min, on the root device. Objects: Endpoint Name (Device Name), Endpoint ID (Unique Identifier, the endpoint's SL1 name). Definition: [`sl1-endpoint-discovery-app.yml`](../sl1-endpoint-discovery-app.yml) |
-| Dynamic Application | Synth Monitor: Endpoint | Snippet Performance, 5 min, on each endpoint device. Gauges: Days Remaining, Lifetime Left (%), Days Since Change, Lookup Time (ms), Minutes Since Check, Check Interval (min), Tests Using, Ignores HTTPS Errors. Labels: Certificate State, Certificate Detail, Expiring Certificate, Issuer, Fingerprint, DNS State. Definition: [`sl1-endpoint-app.yml`](../sl1-endpoint-app.yml) |
+| Dynamic Application | Synth Monitor: Endpoint | Snippet Performance, 5 min, on each endpoint device. Gauges: Days Remaining, Lifetime Left (%), Days Since Change, Lookup Time (ms), Minutes Since Check, Check Interval (min), Tests Using, Ignores HTTPS Errors. Labels: Certificate State, Certificate Detail, Expiring Certificate, Issuer, Fingerprint, DNS State, and from v0.12 Event Text. Definition: [`sl1-endpoint-app.yml`](../sl1-endpoint-app.yml) |
 | Device class | Synthetic Monitor \| Endpoint | One per endpoint, aligned *Synth Monitor: Endpoint*. *Synthetic Monitor \| Monitor* also aligns *Endpoint Discovery* |
 | Thresholds | Minor expiry days (30) · Minor lifetime percent (33) · Major expiry days (14) · Major lifetime percent (20) · Critical expiry days (7) · Slow lookup ms (500) · Missed intervals (3) | On *Synth Monitor: Endpoint*. Integer, overridable per device |
 | Alerts | 14 | Certificate expiring Minor / Major / Critical (exclusive bands) / back to normal · certificate problem / cleared · name not found / found again · DNS lookup failing / recovered · DNS lookup slow / fast again · not being checked / being checked again |
 | Event policies | Synth endpoint: certificate expiring (Minor) · (Major) · (Critical) · certificate expiry back to normal (Healthy) · certificate problem (Critical) · certificate problem cleared (Healthy) · name not found (Critical) · name found again (Healthy) · DNS lookup failing (Major) · DNS lookup recovered (Healthy) · DNS lookup slow (Minor) · DNS lookup fast again (Healthy) · not being checked (Major) · being checked again (Healthy) | Each Healthy policy auto-clears its pair; a higher expiry band auto-clears the lower ones. Problems expire after 30 minutes |
 | Change | Synth Monitor: Discovery, Synth Monitor: Monitor Health | Identify each test by `test_key` (falling back to `test_name` for an older monitor), so a renamed test keeps its device |
+
+### PowerPack v0.12: the device tree
+
+PowerPack v0.12 arranges the devices into a tree: containers under the root, tests by
+Application and then location, and a device per worker
+([Chapter 4](04-connecting-skylar-one.md#the-device-tree)). Its definitions ship with the
+monitor. It needs every monitor it polls on schema 34: upgrade them before installing it,
+and install it over the earlier PowerPack rather than deleting that first
+([Chapter 4](04-connecting-skylar-one.md#moving-to-v012-from-the-flat-tree)). Built on SL1
+12.3, it installs on 12.3 and 12.5, and was proven on 12.3.1 and 12.5.5. Every application
+polls with the root's Basic/Snippet credential and makes one device class.
+
+| Type | Name | Notes |
+|---|---|---|
+| Change | Synth Monitor: Discovery | Changed in place (same application, same alignments): on the root, it now makes the **Tests** container from `containers[]`, and no test devices. Objects: Container Name (Device Name), Container ID (Unique Identifier: `container:tests`). Component tab: *Applications*. Definition: [`sl1-discovery-app.yml`](../sl1-discovery-app.yml) |
+| Change | Synth Monitor: SLO Discovery | Changed in place: makes the **SLOs** container (`container:slos`), and no SLO devices. Component tab: *SLO Devices*. Definition: [`sl1-slo-discovery-app.yml`](../sl1-slo-discovery-app.yml) |
+| Change | Synth Monitor: Endpoint Discovery | Changed in place: makes the **Endpoints** container (`container:endpoints`), and no endpoint devices. Component tab: *Endpoint Devices*. Definition: [`sl1-endpoint-discovery-app.yml`](../sl1-endpoint-discovery-app.yml) |
+| Dynamic Application | Synth Monitor: Workers | Snippet Configuration, 15 min, on the root. Makes the **Workers** container (`container:workers`) on a control plane, nothing on an all-in-one monitor. Component tab: *Worker Discovery*. Aligned by the card on a new root, by hand on an older one. Definition: [`sl1-workers-app.yml`](../sl1-workers-app.yml) |
+| Dynamic Application | Synth Monitor: Applications | Snippet Configuration, 15 min, on Tests. Polls `/api/monitor/status`. Objects: Application Name (Device Name), Application ID (Unique Identifier: `application:<id>`, or `application:undeclared`). Component tab: *Application Locations*. Definition: [`sl1-applications-app.yml`](../sl1-applications-app.yml) |
+| Dynamic Application | Synth Monitor: Application Locations | Snippet Configuration, 15 min, on each Application device. Polls `/api/monitor/status?application=<device's unique identifier>`. Objects: Location Name (Device Name), Location ID (Unique Identifier: `location:<location key>@application:<id>`). Component tab: *Location Discovery*. Definition: [`sl1-locations-app.yml`](../sl1-locations-app.yml) |
+| Dynamic Application | Synth Monitor: Location Discovery | Snippet Configuration, 15 min, on each location device. Polls `/api/monitor/status?location=<the device's unique identifier>`. Objects: Test Name (Device Name), Test ID (Unique Identifier: `test_key`, or `<test key>@<location key>` at an added location, as before). Component tab: Steps and Transactions. Definition: [`sl1-location-discovery-app.yml`](../sl1-location-discovery-app.yml) |
+| Dynamic Application | Synth Monitor: SLO Devices | Snippet Configuration, 15 min, on SLOs. Polls `/api/slos/latest`. Objects: SLO Name (Device Name), SLO ID (Unique Identifier: `slo:<name>`, as before). Component tab: *SLO*. Definition: [`sl1-slo-devices-app.yml`](../sl1-slo-devices-app.yml) |
+| Dynamic Application | Synth Monitor: Endpoint Devices | Snippet Configuration, 15 min, on Endpoints. Polls `/api/endpoints/latest`. Objects: Endpoint Name (Device Name, host first), Endpoint ID (Unique Identifier: the endpoint's SL1 name, as before). Component tab: *Endpoint*. Definition: [`sl1-endpoint-devices-app.yml`](../sl1-endpoint-devices-app.yml) |
+| Dynamic Application | Synth Monitor: Worker Discovery | Snippet Configuration, 15 min, on Workers. Polls `/api/monitor/status`. Objects: Worker Name (Device Name: `<location> worker <id>`), Worker ID (Unique Identifier: `worker:<id>`). Component tab: *Worker Health*. Definition: [`sl1-worker-discovery-app.yml`](../sl1-worker-discovery-app.yml) |
+| Dynamic Application | Synth Monitor: Worker Health | Snippet Configuration, 5 min, on each worker device. Polls `/api/monitor/status?worker=<the device's unique identifier>`. Objects: Last Seen, Seconds Since Last Seen, Reported Cap, Reported Version. No alerts. Definition: [`sl1-worker-health-app.yml`](../sl1-worker-health-app.yml) |
+| Device class | Synthetic Monitor \| Container | Tests, SLOs, Endpoints and Workers. Collects nothing, raises no event. Each new class has its own icon |
+| Device class | Synthetic Monitor \| Application | One per Application a test has, and Undeclared. Collects nothing, raises no event |
+| Device class | Synthetic Monitor \| Location | One per Application and location. Collects nothing, raises no event |
+| Device class | Synthetic Monitor \| Worker | One per enrolled, unrevoked worker of a control plane. Carries *Worker Health* |
+| Change | Guided Discovery card | Aligns *Synth Monitor: Workers* to the root too |
+
+*Monitor Health* stays on the root and reads every test, as before. Beside the changes
+prepared as v0.11 and shown in the tables above (step rows only, the step label, the new
+Transactions and SLO objects, Event Text on SLOs and endpoints, and every event message
+carrying its link through Event Text), the *Steps*, *Transactions*, *SLO* and *Endpoint*
+applications are unchanged, and no event policy is added or removed.
 
 ## Explained failures
 
@@ -257,10 +331,15 @@ docker compose exec -T monitor node -e "const db=require('better-sqlite3')('/dat
 | PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target`, `…/vitals-alert` | **Admin** |
 | PATCH | `/api/tests/:name/name` (rename) | **Admin** |
 | PATCH | `/api/tests/:name/labels` (control plane only) | **Admin** |
+| POST / DELETE | `/api/tests/:name/locations`, `…/locations/:locationId` (add or remove a test's location; control plane only) | **Admin** |
 | GET / POST | `/api/locations` (control plane only) | **Admin** |
 | PATCH | `/api/locations/:id` (rename; control plane only) | **Admin** |
 | PUT / DELETE | `/api/tests/:name/vitals-thresholds/:step` (set, or reset to the defaults) | **Admin** |
 | PUT | `/api/settings/performance` | **Admin** |
+| GET / POST | `/api/applications` | **Admin** |
+| PATCH / DELETE | `/api/applications/:id` (rename, delete) | **Admin** |
+| PATCH | `/api/tests/:name/application` | **Admin** |
+| PUT | `/api/settings/location` (all-in-one only) | **Admin** |
 | DELETE | `/api/tests/:name` | **Admin** |
 | POST / PUT / DELETE | `/api/specs` (upload, replace, delete an uploaded spec) | **Admin** |
 | GET / PATCH | `/api/users`, `/api/users/:guid/role` | **Admin** |

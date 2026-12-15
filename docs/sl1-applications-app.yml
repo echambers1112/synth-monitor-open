@@ -1,0 +1,144 @@
+# SL1 Dynamic Application: "Synth Monitor: Applications" (Snippet Configuration)
+#
+# The readable source of truth for the discovery Dynamic Application that
+# makes the Application level of the Skylar One tree (PowerPack v0.12, proven
+# in the lab on 12.3.1 and 12.5.5). Import the PowerPack rather than building it.
+# tests/unit/sl1-applications-app.test.ts holds it to the payload, and
+# tests/integration/sl1-replay.test.ts builds the tree from it.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# Under the Tests container, tests are arranged by the application they test.
+# An Application is a list Admins keep in the monitor; each test has at most
+# one. Tests with none sit under an Application device named "Undeclared",
+# an ordinary Application device that says one can be declared. See
+# sl1-discovery-app.yml for the whole tree.
+#
+# An Application device is organisational: it collects nothing, and its only
+# app lists its locations.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Applications
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   GUID:                   new in PowerPack v0.12
+#   Align to:               the Tests container, by the Component tab of
+#                           "Synth Monitor: Discovery", which made it. The
+#                           device inherits the root's Basic/Snippet
+#                           credential.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Container
+#   Component Device Class: Synthetic Monitor | Application
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is an Application, so no Class Identifier objects
+# are needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every Application device it discovers is aligned one app, and only one:
+#
+#   Component Tab App:      Synth Monitor: Application Locations
+#
+# Application Locations (sl1-locations-app.yml) asks
+# `?application=${silo_comp_uid}`, the Application device's own identity
+# (Object 2 below), which the monitor answers from Applications only, so no
+# group or test name can reach it, and neither can a name another
+# Application took after a rename.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status, with no query string: `applications[]`, one row
+# per Application that has at least one test, by its current name, and an
+# "Undeclared" row while any test has none (a recorded judgment in the
+# exemption matrix: Application names may reach SL1, as group names do). An
+# Application with no test has no row, so no device. A monitor below the
+# schema that sends `applications[]` sends none, and each object returns an
+# empty list (`|| []`), never null.
+#
+# Discovery maps names and identities only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Application Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N): the Application's current name ("Shop"),
+# or "Undeclared".
+
+low_code:
+  version: 2
+  steps:
+    # No query string: the root's own answer lists the Applications.
+    - http:
+        uri: "/api/monitor/status"
+        verify: false
+
+    - json
+
+    # One row per Application, indexed by its identity (see Object 2).
+    - jmespath:
+        value: "applications[].{_index: application_key, _value: application_name} || `[]`"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Application ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity (%U): `application_key`, "application:" and the
+# Application's id in the monitor, or `application:undeclared`. Ids are never
+# reused, so a rename changes %N only: SL1 renames the device in place when
+# its Preserve Hostname is off. With it on, the device keeps its old name,
+# and Application Locations' request still finds it, because the monitor
+# answers a former name.
+#
+# Deleting an Application leaves its tests with none: their devices move
+# under Undeclared, and the deleted Application's device is no longer
+# discovered. It leaves the tree when the site's component vanish and purge
+# timeouts remove it, and stays, empty, while those are off.
+#
+# NO GUID (%G), for the reason sl1-discovery-app.yml gives.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "applications[].{_index: application_key, _value: application_key} || `[]`"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# The root's answer (sl1-discovery-app.yml has the rest of it) carries:
+#
+#   "applications": [
+#     { "application_name": "Loan Origination", "application_key": "application:4" },
+#     { "application_name": "Shop", "application_key": "application:3" },
+#     { "application_name": "Undeclared", "application_key": "application:undeclared" }
+#   ]
+#
+# and the objects return
+#
+#   application:4           ->  Loan Origination / application:4
+#   application:3           ->  Shop / application:3
+#   application:undeclared  ->  Undeclared / application:undeclared
+#
+# so SL1 creates three "Synthetic Monitor | Application" devices under Tests.

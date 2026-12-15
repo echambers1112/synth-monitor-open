@@ -1,0 +1,119 @@
+# SL1 Dynamic Application: "Synth Monitor: Workers" (Snippet Configuration)
+#
+# The readable source of truth for the root discovery Dynamic Application that
+# makes the Workers container (PowerPack v0.12, proven in the lab on 12.3.1
+# and 12.5.5). Import the PowerPack rather than building it.
+# tests/unit/sl1-discovery-app.test.ts holds it to the payload, and
+# tests/integration/sl1-replay.test.ts builds the tree from it.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# A control plane's workers each get a device under one Workers container,
+# flat, carrying that worker's health (sl1-worker-health-app.yml). A worker is
+# never the parent of a test: tests move between workers on their own, so a
+# worker parent would move devices constantly. See sl1-discovery-app.yml for
+# the whole tree.
+#
+# This is the one new app on the root. The other three root containers are
+# made by apps every root already carries, changed in place; this one is new,
+# with a new GUID. The Guided Discovery card aligns it on a new root. A root
+# made before PowerPack v0.12 has it aligned by hand, once, when its monitor
+# is a control plane. On an all-in-one monitor it makes nothing, so aligning
+# it there is harmless.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Workers
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   GUID:                   new in PowerPack v0.12
+#   Align to:               the monitor's root device, beside Discovery, SLO
+#                           Discovery and Endpoint Discovery, with the same
+#                           Basic/Snippet credential.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Monitor
+#   Component Device Class: Synthetic Monitor | Container
+#
+# The class every root container shares (sl1-discovery-app.yml).
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# The Workers container is aligned one app, and only one:
+#
+#   Component Tab App:      Synth Monitor: Worker Discovery
+#
+# It lists the control plane's workers and makes their devices under the
+# container (sl1-worker-discovery-app.yml).
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status, with no query string: the Workers row of
+# `containers[]`, which a control plane sends and an all-in-one monitor does
+# not. Each object returns an empty list (`|| []`), never null, when there is
+# no Workers row.
+#
+# Discovery maps names and identities only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Container Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N): "Workers".
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/monitor/status"
+        verify: false
+
+    - json
+
+    # The Workers row only, indexed by its identity (see Object 2).
+    - jmespath:
+        value: "containers[?container_key == 'container:workers'].{_index: container_key, _value: container_name} || `[]`"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Container ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity under its root (%U): `container:workers`. NO GUID
+# (%G), for the reason sl1-discovery-app.yml gives.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "containers[?container_key == 'container:workers'].{_index: container_key, _value: container_key} || `[]`"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# From a control plane's `containers[]` (sl1-discovery-app.yml has the whole
+# answer), both objects return:
+#
+#   container:workers  ->  Workers / container:workers
+#
+# so SL1 creates (or confirms) one "Synthetic Monitor | Container" device
+# named "Workers" under the root. From an all-in-one monitor they return an
+# empty list.

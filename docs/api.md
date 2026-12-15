@@ -122,9 +122,9 @@ credentials, or exists to create the session:
 | Path | Why it is exempt |
 |---|---|
 | `GET /api/health` | The container's `HEALTHCHECK`. Gating it makes Docker restart a healthy container. |
-| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. |
+| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. Since schema 33, on a control plane, a test at more than one location has a device per location, `<test> @ <location>`, and a multi-location test's event text names locations and what each did in the same slot, so location display names are readable by anyone who can poll — a recorded judgment: the names are the troubleshooting story and the device names already carry them. An added location's key appears in its step indexes and failure link. Never an address, worker name, credential name or resolver ([A test at more than one location](#a-test-at-more-than-one-location)). |
 | `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
-| `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. |
+| `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. Since schema 33, on a control plane, it also lists the locations tests run from by display name, a row per added location, and accepts `?location=`: recorded on the same grounds as the results feed's location names. Since schema 34, for Skylar One's device tree, it also carries Application names (Admin-chosen labels, like group names, which already reach Skylar One), the all-in-one location name an Admin sets, and on a control plane each worker's id, its location's display name, when it last synced and the cap and build version it last reported: a recorded judgment, accepted because location names already reach Skylar One, a worker id means something only to this monitor, and the control plane's own build is public on `/api/health`. Never a worker's own name, a label string, an address or a credential name. |
 | `GET /api/slos/latest` | SLO figures for SL1's SLO discovery and SLO Dynamic Applications (schema 22). A third recorded judgment beside the Apdex and by-name ones, not inherited by analogy: it returns every SLO by its Admin-chosen name, which may name a customer service, with its figures. Accepted because SL1 polls with no credentials and the name is the device's own. It never carries the owner, the description, the objectives, a key transaction's name or any T, and it writes nothing. See [SLOs](#slos). |
 | `GET /api/endpoints/latest` | Certificate and DNS figures for SL1's endpoint discovery and endpoint Dynamic Applications (schema 31). A fourth recorded judgment, not inherited: it returns every checked host name and port with its certificate state, expiry figures, issuer and fingerprint, DNS state and lookup time, and the *number* of tests reaching it. That is wider than before in two ways: an Admin-added endpoint can name an internal host no test result ever showed, and an issuer can name an internal CA. Accepted over a machine credential, which would be new setup for every deployment. It never carries a resolved address, a CNAME, a test name, a location, a network, a worker or a resolver, and it writes nothing. See [Endpoints](#endpoints). |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
@@ -232,7 +232,10 @@ value is tried as a test name, by the same rules. The full order is:
 3. a test, exactly;
 4. a test, normalised (two tests that normalise alike match neither);
 5. a renamed test's old name, exactly;
-6. an old name, normalised (two that normalise alike match neither).
+6. an old name, normalised (two that normalise alike match neither);
+7. on a control plane, a location added to a test: its device name
+   `<test> @ <location>`, exactly, then normalised (see
+   [A test at more than one location](#a-test-at-more-than-one-location)).
 
 An old name therefore reaches its renamed test only while no group or test
 holds that name: a device SL1 has not renamed yet keeps collecting, and once
@@ -522,6 +525,58 @@ This endpoint needs no session, so the configured public URL is visible to
 anyone who can reach it. That is accepted — it is the address users already
 type — and it is why `event_text` carries nothing beyond names and that URL.
 
+#### A test at more than one location
+
+On a control plane (schema 33) an Admin can run one test from several
+[locations](#locations-of-a-test--admin-control-plane-only). Nothing changes for a test
+at one location, or on an all-in-one monitor: its rows, indexes and event text are
+byte-identical to before.
+
+- **The test's existing device stands for its home location** (the location it ran
+  from before it gained another) and returns the home's runs only: its rows, streak,
+  Apdex and vitals streak are the home's.
+- **Each added location has its own device, `<test> @ <location>`**, named with the
+  location's display name, such as `Checkout @ London / Outside`. A request for that
+  name returns that location's runs only. It is matched last (step 7 above), exactly
+  and then normalised, and is built from the test's current and old names and the
+  location's current and former display names, so a device Skylar One has not renamed
+  after a rename keeps collecting. The response's `group` is the device's current name.
+- **An added location's rows** carry `display_name` `<test> @ <location> > <step>`
+  (`test_name` stays the test's name), a `step_name` that ends with the location's key,
+  normalised (`checkout__open_page__loc_1__net_3`), and a `failure_url`
+  `/ui/t/<id>?location=<key>`, which opens that location's newest failure. The key, not the name,
+  so a rename keeps the step's history and a link in an event already sent.
+- **A group device** returns each open location of each of its tests as its own rows.
+- **A removed home location's device** returns no rows: it collects nothing, and adding
+  the location back revives it.
+- **The `(whole run)` row's `event_text`** names the location and what the test's other
+  locations did in the same scheduled slot:
+
+  ```text
+  Checkout from London / Inside - dns ERR_NAME_NOT_RESOLVED - passes from London / Outside - https://synth.example.com/ui/t/12
+  connect ERR_CONNECTION_REFUSED - also fails from London / Inside - https://synth.example.com/ui/t/12?location=loc-1%2Fnet-3
+  ```
+
+  The home device's text says `from <home>` (an added location's device name already
+  says where it is), on a passing run too. After the cause part, a failed run's text
+  lists the other locations by state, in this order: `passes from`, `also fails from`,
+  `could not test from` (the monitor failed there) and `no result from` (no run there
+  within one of the test's intervals), several names joined by `, ` and the groups by
+  `; `. A location whose run from the same slot is not stored yet is left out, so the
+  text changes once when it arrives, and it carries no age. The comparison is recorded
+  with the failed run when it is stored, so it never changes to today's state. Over
+  128 characters the step is cut first, then the comparison shortens to counts
+  (`passes from 1 of 2 other locations`) when that is shorter, then the host, then the
+  name, which goes entirely when nothing of it fits (the device already carries it);
+  the cause, its detail and the link are never cut. With two locations a text over
+  128 is the usual case, so expect the step and the host to be left out, as in the
+  second example.
+
+Location display names therefore reach anyone who can poll this route, as device
+names already did; addresses, worker names, credential names and resolvers never do.
+The judgment is recorded under
+[Paths reachable without a session](#paths-reachable-without-a-session).
+
 ### `GET /api/runs/:runId/screenshot`
 
 The failure screenshot for a run, as `image/png`. **No authentication.** Returns
@@ -663,8 +718,8 @@ this endpoint exists to break. It always reports every test the container owns.
 `cert_expires_soon`, `skipped_at_capacity`, and the monitor-fault codes
 `browser_launch_failed`, `browser_crashed`, `browser_closed_early`, `worker_died`,
 `out_of_threads`, `watchdog_killed`, `spawn_failed`, and on a control plane
-`awaiting_worker`, `worker_lost`, `unplaceable`, `lease_lapsed`, `buffer_overflow` and
-`vault_blocked_on_worker`.
+`awaiting_worker`, `worker_lost`, `unplaceable`, `lease_lapsed`, `buffer_overflow`,
+`vault_blocked_on_worker` and `location_removed`.
 
 A `stale` test names its cause in `detail` when it has one: `skipped_at_capacity`, or a
 monitor-fault code when a monitor problem is newer than its last application run, or
@@ -702,9 +757,102 @@ never-run, or carrying a cron expression that cannot be parsed — report `ok`.
 Reporting them stale would train operators to mute the channel, and then the
 real signal is muted with it.
 
+**On a control plane (schema 33)** the response also describes where tests run:
+
+- **`locations[]`**: one entry per location a test row sits under, by display
+  name: `{ "location_name": "London / Outside", "location_key": "location:loc-1/net-3" }`.
+  The root's discovery makes one location device from each. It is absent on an
+  all-in-one monitor, whose response is unchanged.
+- **A `tests[]` row per location added to a test**, named its device,
+  `<test> @ <location>`, with `test_key` `<test key>@<location key>`
+  (`Checkout@loc-1/net-3`). Every row is judged from its own location's runs,
+  worker, faults and gaps, so a lost worker at one location reads `stale` /
+  `worker_lost` on that location's row while the test passes from another.
+- **A removed home location** keeps its row, reading `ok` with detail
+  `location_removed`, so its device stays discovered and keeps its history.
+- **`?location=<display name>`** returns only that location's `tests[]` rows,
+  with no `locations[]`. A location's former display name works too, because
+  Skylar One may keep a renamed location device's old name. An unknown name,
+  or any value on an all-in-one monitor that is not a location device's
+  identity (below), returns an empty list.
+
+Location keys appear only as these identities, because a display name can be
+renamed. No row carries an address, worker name, credential name, resolver or
+`location=`/`zone=` label string.
+
+**The device tree (schema 34).** PowerPack v0.12 arranges Skylar One's devices
+into a tree: containers under the root, tests by Application and then location,
+and a device per worker. Every key and `tests[]` row above is unchanged, so
+earlier PowerPacks read what they always read; the root answer adds, in both
+roles:
+
+```json
+{
+  "container_id": "synth-monitor-01",
+  "polled_at": "2026-12-13T15:05:57.246Z",
+  "locations": [ … ],
+  "tests": [ … ],
+  "containers": [
+    { "container_name": "Tests", "container_key": "container:tests" },
+    { "container_name": "SLOs", "container_key": "container:slos" },
+    { "container_name": "Endpoints", "container_key": "container:endpoints" },
+    { "container_name": "Workers", "container_key": "container:workers" }
+  ],
+  "applications": [
+    { "application_name": "Shop", "application_key": "application:3" },
+    { "application_name": "Undeclared", "application_key": "application:undeclared" }
+  ],
+  "workers": [
+    {
+      "device_name": "Ashburn / DMZ worker 7",
+      "worker_key": "worker:7",
+      "location_name": "Ashburn / DMZ",
+      "last_seen": "2026-12-13T15:05:41.000Z",
+      "seconds_since_last_seen": 16,
+      "reported_cap": 4,
+      "reported_version": "abc1234"
+    }
+  ]
+}
+```
+
+- **`containers[]`**: the containers under the root. Workers only on a control
+  plane.
+- **`applications[]`**: each [Application](#applications) at least one test has,
+  by current name, keyed by its id, so a rename keeps the key; and Undeclared,
+  keyed `application:undeclared`, while any test has none.
+- **`workers[]`**, on a control plane only: each enrolled worker that is not
+  revoked. `device_name` is `<location> worker <id>` (`worker <id>` for a worker
+  enrolled with no location), so it follows a location rename. `last_seen` and
+  `seconds_since_last_seen` are null before its first sync; `reported_cap` and
+  `reported_version` are null until it reports them (a worker on an earlier
+  release never does).
+- An all-in-one monitor's root answer still has no `locations[]`.
+
+Three queries answer the levels below:
+
+| Query | Answers | Polled by |
+|---|---|---|
+| `?application=application:<id>` | `locations[]` only: one row per location where that Application's tests run, `location_key` `location:<location key>@application:<id>`, so one location under two Applications is two rows | each Application device, with its own unique identifier (`application:<id>`, or `application:undeclared`). An id with no Application answers an empty list. A name, a former name, or `Undeclared` (any case), works too, but a device asks by identifier: Skylar One can keep a renamed Application's device under its old name, which another Application may then take |
+| `?location=location:<key>@application:<id>` | `tests[]` only: that Application's rows at that location, in the root's row shape with the same `test_key`s | each location device, with its own unique identifier |
+| `?worker=worker:<id>` | `workers[]` with that worker's row only | each worker device, with its own unique identifier. A device name ending in `worker <id>` works too |
+
+On an all-in-one monitor every test runs from one location, keyed `_local` and
+named by the [location name setting](#put-apisettingslocation--admin-all-in-one-only),
+else `This monitor`. On a control plane, a test whose home location is not known
+yet (no location label and no default location) is listed under a `_local` row
+named `This monitor` until it is. No location label can start with `_`, so a
+location labelled `local` is a row of its own. A display name or former name on `?location=`
+is tried first and answers as above. An unknown Application, location key or
+worker answers an empty list, never an error.
+
 Consumed by the Monitor Health Dynamic Application
-(`docs/sl1-monitor-health-app.yml`). Adoption is optional: nothing breaks if it
-is never imported.
+(`docs/sl1-monitor-health-app.yml`) and the discovery applications
+(`docs/sl1-discovery-app.yml`, and from PowerPack v0.12
+`docs/sl1-applications-app.yml`, `docs/sl1-locations-app.yml`,
+`docs/sl1-location-discovery-app.yml`, `docs/sl1-workers-app.yml`,
+`docs/sl1-worker-discovery-app.yml` and `docs/sl1-worker-health-app.yml`).
+Adoption is optional: nothing breaks if it is never imported.
 
 ---
 
@@ -860,7 +1008,8 @@ Trigger a run immediately, outside the schedule.
 | 503 | `{"error": "…", "status": "at-capacity"}` | The monitor is at its concurrency cap. Try again shortly. |
 | 503 | `{"error": "…", "status": "stopping"}` | The monitor is shutting down: it has stopped starting runs and is letting the runs in progress finish (up to five minutes) before it exits. Nothing was started or recorded. Try again once it is back, after the restart. |
 | 202 | `{"ok": true, "status": "dispatched"}` | **Control plane.** Sent to the worker that holds the test, which starts it on its next sync. The attempt is already on Activity. |
-| 503 | `{"error": "…", "status": "no-eligible-worker"}` | **Control plane.** No connected worker holds the test, so nothing was sent or queued. `error` says why: the worker holding it is not connected, the test is moving to another worker, no worker can run it (with placement's reason), or the test is disabled. A disabled test cannot be Run now on a control plane. |
+| 202 | `{"ok": true, "status": "dispatched-many", "message": "…", "dispatched": ["London / Inside"], "already_running": [], "not_run": [{"name": "London / Outside", "reason": "…"}]}` | **Control plane, a test at more than one location.** Sent to the worker at each location that could take it, home first. `message` names every location's outcome; `already_running` lists locations whose run was in progress, `not_run` those with no connected worker, each with the reason. A test at one location answers `dispatched`. |
+| 503 | `{"error": "…", "status": "no-eligible-worker"}` | **Control plane.** No connected worker holds the test, so nothing was sent or queued. For a test at several locations, no location could take it, and `error` gives each location's reason. `error` says why: the worker holding it is not connected, the test is moving to another worker, no worker can run it (with placement's reason), or the test is disabled. A disabled test cannot be Run now on a control plane. |
 
 On a control plane, Run now goes only to the test's own worker, never to another, so it
 cannot overlap the test's scheduled run. A dispatched run no worker picks up within 30
@@ -1115,6 +1264,24 @@ Returns `{ "ok": true, "groups": [...] }`; `400` if `groups` is not an array,
 to another group moves it to another Virtual Device's poll, and the old device
 stops seeing it.
 
+### `PATCH /api/tests/:name/application` — **Admin**
+
+Set a test's [Application](#applications), which Skylar One arranges its devices
+under (schema 34). JSON only, like the account actions; the tier check runs
+first. Both roles.
+
+```json
+{ "application_id": 3 }
+```
+
+`null` leaves the test with none, so it appears under Undeclared. Returns
+`{ "ok": true, "application": { "id": 3, "name": "Shop" } }` (`"application": null`
+for none); `400` when `application_id` is neither a positive whole number nor
+`null`, `403` below Admin, `404` for an unknown test or Application. A change is
+recorded in the test's history; setting the Application it already has records
+nothing. A test's groups are not touched, and `npm run seed` never changes a
+test's Application.
+
 ### `PATCH /api/tests/:name/name` — **Admin**
 
 Rename a test. JSON only, like the account actions (`415` for another content
@@ -1145,7 +1312,9 @@ this test).
 
 `400` for a name that is empty, unchanged, `(deployment)`, over 128 characters,
 or contains `&`, `#`, `%` or `+`; `403` below Admin; `404` for an unknown test;
-`409` when another test has the name or a draft has chosen it.
+`409` when another test has the name or a draft has chosen it, or (schema 33)
+when one of the test's added-location device names, `<test> @ <location>`, would
+pass 128 characters, or would be one that Skylar One would answer with a group or another test, because its lookup tries those first and ignores punctuation and case (`Checkout @ Paris` and a group `checkout-paris`).
 
 ### `PATCH /api/tests/:name/labels` — **Admin**, control plane only
 
@@ -1164,10 +1333,50 @@ worker reported), any zone. Returns `{ "ok": true, "labels": [...] }`; `400`
 for a body that is not an array (checked before validation, so `null` never
 becomes `[]`), a label outside the vocabulary, or (schema 30) a key no
 [location](#locations--admin-control-plane-only) has, `403` below Admin, `404` for
-an unknown test. Audited in the test's history. The change re-runs placement:
+an unknown test, `409` (schema 33) for a change to the location while the test runs
+from a second location, or while its home location is removed: the labels are the
+home location's, and it can change only while it is the test's only location. Audited in the test's history. The change re-runs placement:
 a test is never placed on a named worker, and a test already running elsewhere
 is never moved in one step. In this version a running test is not moved at
 all: it stays on its worker, and its placement says which worker could take it.
+
+### Locations of a test — **Admin**, control plane only
+
+Schema 33. A test runs at its **home location** (its labels') and at any location
+added to it, each on a worker there, on the test's own schedule. Mounted only when
+`SYNTH_ROLE=control-plane`; `404` on an all-in-one monitor. JSON only: the tier
+check runs first, then a body that is not a JSON object is `400` and any
+`Content-Type` but `application/json` is `415`. Each change is audited in the test's
+history and re-runs placement.
+
+`POST /api/tests/:name/locations` adds one: `{ "location_id": 7 }`, a
+[location](#locations--admin-control-plane-only) that exists. `201`:
+
+```json
+{ "ok": true, "locations": [
+  { "key": "loc-1/net-2", "name": "London / Inside", "home": true },
+  { "key": "loc-1/net-3", "name": "London / Outside", "home": false }
+] }
+```
+
+Refused with the reason in `error`: `400` for a missing `location_id` or one no
+location has, or when the added location's Skylar One device name,
+`<test> @ <location>`, would be over 128 characters or contain `&`, `#`, `%` or `+`;
+`409` when the test already runs there, when its home location is not known yet (no
+worker has reported a location), when the location overlaps one it holds, or when
+the device name is one that Skylar One would answer with a group or another test, because its lookup tries those first and ignores punctuation and case (`Checkout @ Paris` and a group `checkout-paris`). A
+geo-only location reaches every network at that geo, so a test cannot hold a geo and
+a network there: a geo-only **home** must be narrowed to a network first (change its
+labels while it is the test's only location), then the network added. Adding the
+home location back after it was removed makes it the home again.
+
+`DELETE /api/tests/:name/locations/:locationId` removes one, by the location's id,
+with a `{}` body. `200`, with the same `locations` list. The test stops running
+there and keeps the runs it made. `404` for an unknown location or one the test does
+not run from; `409` for the test's last location. Removing the home location is
+allowed while another remains: its Skylar One device stays discovered and collects
+nothing, and a code change's test run then runs at the earliest-added location
+left.
 
 ### `PATCH /api/tests/:name/file-path` — **Admin**
 
@@ -1406,6 +1615,58 @@ Unchanged fields write no row.
 |---|---|
 | 400 | A value that is not a number or null, T below 0.001 s, a target outside 0 to 1, or N not a whole number from 1 to 1000. Every reason at once. Nothing written. |
 | 415 | Not `application/json`. |
+
+### `PUT /api/settings/location` — **Admin**, all-in-one only
+
+Name an all-in-one monitor's one location, which every test runs from: the name
+of its location devices in Skylar One (schema 34). JSON only.
+
+```json
+{ "location_name": "Ashburn / DMZ" }
+```
+
+An empty name or `null` unsets it, and the location reads `This monitor` again.
+A name follows the rules for a location name: 1 to 64 characters after
+trimming, no control characters, and none of `&`, `#`, `%` or `+`. Returns
+`{ "ok": true, "location_name": "Ashburn / DMZ" }` (`null` when unset). `400` for
+an invalid name, and on a control plane, where each location is named on its own
+([Locations](#locations--admin-control-plane-only)); `403` below Admin. Audited
+under `(deployment)`, field `location_name`, when it changes.
+
+---
+
+## Applications
+
+Schema 34. Skylar One arranges a monitor's tests by **Application**, a list
+Admins keep. Each test has at most one ([`PATCH /api/tests/:name/application`](#patch-apitestsnameapplication--admin));
+a test with none appears under **Undeclared**. Applications are separate from
+groups, which keep their jobs. Every route is **Admin**, in both roles; `POST`
+and `PATCH` take JSON only, and the tier check runs before anything is read. Each
+change is logged, not audited.
+
+`GET /api/applications` lists them by name, with how many tests have each:
+
+```json
+{ "applications": [ { "id": 3, "name": "Shop", "test_count": 12 } ] }
+```
+
+`POST /api/applications` creates one: `{ "name": "Shop" }`, `201 { "application": … }`.
+`PATCH /api/applications/:id` renames one: `{ "name": "Web Shop" }`, `200
+{ "application": … }`. The id never changes, so no test moves, and the former
+name is kept, so the old name still finds the Application on
+`/api/monitor/status?application=`. An Application device asks by its
+identifier, `application:<id>`, so it keeps its own locations even when a new
+Application is given the old name, which `POST` and `PATCH` allow.
+
+A name is trimmed, and must be at most 128 characters with no control
+characters and none of `&`, `#`, `%` or `+`, because it becomes a Skylar One
+device name. `Undeclared` is reserved, in any case. `400` for a name that breaks
+these, `409` for a name another Application has, ignoring case, and `404` for an
+unknown id.
+
+`DELETE /api/applications/:id` deletes one. Its tests are left with none and
+appear under Undeclared: `{ "ok": true, "tests_undeclared": 4 }`. `404` for an
+unknown id.
 
 ---
 
@@ -2340,14 +2601,18 @@ for a new geo (`network_name` optional; keyed `loc-<id>` and `net-<id>`), or
 `{ "geo_key": "frankfurt", "network_name": "Lab" }` for a network at an existing
 geo, which shares that geo's key, so a test labelled with the geo alone runs at
 any of its networks. `201 { "location": … }`. Names are 1 to 64 characters
-after trimming, with no control characters. `400` for a missing or invalid
+after trimming, with no control characters, and (schema 33) none of `&`, `#`, `%`
+or `+`, which a Skylar One device name `<test> @ <location>` cannot carry. `400` for a missing or invalid
 name or an unknown `geo_key`; `409` for a geo name another geo has, or a
 network name the geo already has (compared ignoring case).
 
 `PATCH /api/locations/:id` renames: `{ "geo_name": "…" }` renames the geo (every
 location with its key), `{ "network_name": "…" }` the network (`400` on a geo
 with no network). `200 { "location": … }`; `404` for an unknown id; `409` as
-above.
+above, or (schema 33) when the new name would make a test's added-location device
+name, `<test> @ <location>`, longer than 128 characters, or one that a group or
+another test would answer first. A rename keeps the former
+display name, so a Skylar One device still named after it keeps collecting.
 
 The same route sets the location's endpoint **backup resolvers** (schema 31):
 `{ "backup_resolvers": ["10.0.0.53", "10.0.0.54:5353"] }`, at most two IP
@@ -2593,6 +2858,19 @@ at its own location), to the lowest-numbered present worker there that sends
 departing worker is given none. The results go back on
 [`POST /api/worker/endpoint-results`](#post-apiworkerendpoint-results).
 
+**Cap and build** (schema 34; no protocol change). A worker sends its
+concurrency cap and build version on every sync, for its device in Skylar One:
+
+```json
+{ "protocol": 2, "credential_names": [], "vault_capable": false, "cap": 4, "build_version": "abc1234" }
+```
+
+Both are optional. `cap` is a positive whole number; `build_version` is 1 to 64
+printable ASCII characters (`unknown` from an image built without a commit).
+A value that breaks these is ignored rather than refused, and one left out keeps
+the value last stored. Placement does not read either. They appear in
+[`/api/monitor/status`](#get-apimonitorstatus)'s `workers[]`.
+
 #### `POST /api/worker/results`
 
 `{ "bundles": [ … ] }`, up to 8 MiB and at most 50 bundles; more than 50 is
@@ -2823,6 +3101,8 @@ group renders all groups with a notice rather than an empty table.
 | PATCH | `/api/tests/:name/env-scope` | **Admin** |
 | PATCH | `/api/tests/:name/groups` | **Admin** |
 | PATCH | `/api/tests/:name/labels` | **Admin** (control plane) |
+| POST | `/api/tests/:name/locations` | **Admin** (control plane) |
+| DELETE | `/api/tests/:name/locations/:locationId` | **Admin** (control plane) |
 | PATCH | `/api/tests/:name/name` | **Admin** |
 | PATCH | `/api/tests/:name/file-path` | **Admin** |
 | PATCH | `/api/tests/:name/performance-target` | **Admin** |

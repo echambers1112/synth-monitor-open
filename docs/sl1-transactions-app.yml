@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: Transactions" (Snippet Performance)
 #
 # The readable source of truth for the Transactions Dynamic Application shipped
-# in the Synthetic Monitor PowerPack (v0.7; v0.11 adds Transaction Duration
+# in the Synthetic Monitor PowerPack (v0.7; v0.12 adds Transaction Duration
 # and Availability (24h)). You do not need to build this by
 # hand: import the PowerPack (docs/manual/04-connecting-skylar-one.md). This
 # file exists so the definition can be reviewed and diffed, and rebuilt if
@@ -49,10 +49,10 @@
 #   Transaction Duration      Performance Gauge [4]        1      duration_s
 #   Availability (24h)        Performance Gauge [4]        1      availability_24h_pct
 #
-# Transaction Duration (v0.11) is the whole run's duration in seconds. Up to
+# Transaction Duration (v0.12) is the whole run's duration in seconds. Up to
 # v0.10 the Steps app charted it as the `(whole run)` step beside sub-second
-# steps on one axis; v0.11's Steps app selects step rows only. Availability
-# (24h) (v0.11) is the journey's share of passed scheduled attempts over the
+# steps on one axis; v0.12's Steps app selects step rows only. Availability
+# (24h) (v0.12) is the journey's share of passed scheduled attempts over the
 # last 24 hours, in percent, counted as SLO availability counts them.
 #
 # Every object selects WHOLE-RUN ROWS ONLY: the filter keeps a row when it
@@ -135,8 +135,8 @@ low_code:
 # ─── Presentations ──────────────────────────────────────────────
 #
 #   Apdex (o_<apdex>) · Apdex Target (o_<apdex_target>) · Runs Below Target
-#   · Transaction Status · Transaction Duration (v0.11, seconds) ·
-#   Availability (24h) (v0.11, percent, "Show as Percent" 0-100)
+#   · Transaction Status · Transaction Duration (v0.12, seconds) ·
+#   Availability (24h) (v0.12, percent, "Show as Percent" 0-100)
 #
 # Apdex and Apdex Target on one chart show the score against the line it is
 # held to; a reader sees the gap, not just a number.

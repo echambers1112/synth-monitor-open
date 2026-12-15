@@ -78,6 +78,9 @@ single status cannot:
 | Change a schedule | Test page › **Schedule** tab: nine intervals from 5 minutes to 12 hours, or *Manual only*, or a raw cron expression under **Advanced**. Takes effect within 60 seconds | Admin |
 | Ignore a target's certificate errors | Test page › TLS toggle, for targets with self-signed certificates. Not for the *Edge* starter, which checks certificates on purpose | Operator |
 | Link a runbook | Test header › **Documentation URL**. One click from any tab when the test goes red | Operator |
+| Keep the list of Applications | **Deployment** page › *Applications*: create, rename or delete. Skylar One arranges tests by Application ([Chapter 4](04-connecting-skylar-one.md#applications)); deleting one moves its tests to *Undeclared* | Admin |
+| Set a test's Application | Test page header › *Application* › **Edit**. A new test has none, and sits under *Undeclared* in Skylar One until it gets one | Admin |
+| Name an all-in-one monitor's location | **Deployment** page › *Location*, on an all-in-one monitor only. Skylar One calls it *This monitor* until it is named ([Chapter 4](04-connecting-skylar-one.md#locations)) | Admin |
 | Set performance targets | **Performance targets** page: the deployment's default T (seconds a run should complete in), Apdex target and window N. A test's own override is on its **Performance** tab | Admin |
 | Alert on slow pages | Test page › **Performance** tab › vitals alert switch, and per-step thresholds beside it. Off by default ([Web Vitals](#web-vitals)) | Admin |
 | Set an SLO for a service | **SLOs › New SLO**: name, owner, key transactions, objectives and period ([SLOs and error budgets](#slos-and-error-budgets)) | Admin |
@@ -112,7 +115,7 @@ spec file and the title Playwright reports are unchanged, so its code needs no e
   device of that name would collect the group), and an old name SL1 asked for in the last
   day (a device still named after it will collect this test instead). Creating a test, by
   draft, API or seed, warns about the second too.
-- **SL1** renames the test's device in place with PowerPack v0.10, when the device's
+- **SL1** renames the test's device in place with PowerPack v0.10 or later, when the device's
   Preserve Hostname setting is off (SL1 turns it on for discovered devices). See
   [Renaming a test](04-connecting-skylar-one.md#renaming-a-test) in Chapter 4.
 - **Seed** skips a definition whose file now belongs to a renamed test, with a warning:
@@ -244,6 +247,11 @@ and create it again; SL1 then makes a new device.
 - **Counts are pooled across key transactions**, never averaged: a five-minute test
   carries three times the weight of a fifteen-minute one, because it makes three times
   the runs.
+- **Every location of a key transaction counts.** A test that runs from two locations
+  makes twice the runs, and the SLO counts both, with both expected while the test ran
+  there: the SLO measures the service from everywhere it is measured. A failure at one
+  location spends budget even while the other passes. The SLO's page lists, under
+  *Location changes*, each location a key transaction gained or lost in the period.
 - **Every scheduled attempt counts, planned downtime included.** There are no maintenance
   windows: a target taken down for maintenance while its test keeps running spends budget,
   as SRE practice charges planned downtime.
@@ -342,7 +350,7 @@ because of one. The full reference, every state included, is
 - **Retirement.** A found endpoint no test has reached for 7 days of the monitor running
   retires: it is no longer checked or sent to Skylar One. **Keep as an added endpoint** on
   its page stops that.
-- **Skylar One.** Each endpoint becomes its own device with PowerPack v0.10:
+- **Skylar One.** Each endpoint becomes its own device with PowerPack v0.10 or later:
   [Chapter 4 › Endpoint devices](04-connecting-skylar-one.md#endpoint-devices).
 
 The Deployment page's **Endpoint checks** row counts endpoints by severity and lists the
@@ -369,8 +377,8 @@ When a test fails, the **Failures** views and the run page show:
   or drop it onto [trace.playwright.dev](https://trace.playwright.dev). It is processed
   entirely in your browser.
 
-Each test keeps two traces at most: the **first** failure of the current outage (what
-broke) and the **latest** (what it looks like now). Earlier ones are deleted as new ones
+Each test keeps two traces at most, at each of its locations: the **first** failure of the
+current outage (what broke) and the **latest** (what it looks like now). Earlier ones are deleted as new ones
 arrive. A trace is about 0.5–1 MB.
 
 > Traces contain what the test typed, which can include credentials, and they are not
@@ -379,6 +387,8 @@ arrive. A trace is about 0.5–1 MB.
 
 The link in an SL1 event (`…/ui/t/<id>`, the test's latest failure) always lands on the test's newest failed run
 that was not a monitor problem, an interrupted run included: the run the event describes.
+On an added location's device the link ends `?location=…` and lands on that location's
+newest failure.
 
 ### The likely cause
 
@@ -724,6 +734,10 @@ runs no test; **workers** run the tests and send their results to it. SL1 polls 
 control plane, so its devices, Dynamic Applications and alerts are the same as for a single
 monitor.
 
+Workers also let one test run from more than one place. To tell a broken application from
+a broken network path, run it from inside your network and from outside: see
+[Is it the application, or our network path?](#is-it-the-application-or-our-network-path).
+
 ### The three roles
 
 One image serves all three. `SYNTH_ROLE` chooses which one a container is:
@@ -768,7 +782,8 @@ whether it has a vault client, never their values. The Deployment page shows the
   the test's page beside its groups (or on the draft before it goes live), or the
   **default location** when the test has none. The default location is the first location
   any worker reports, and it never moves on its own, so a worker at a second location runs
-  only tests labelled for it;
+  only tests labelled for it. A test at more than one location is placed at each of them
+  on its own ([A test at more than one location](#a-test-at-more-than-one-location));
 - is in the test's zone, when the test has a `zone=` label;
 - supplies every credential the test declares that has no stored value. A name fetched
   from the vault needs a worker with a vault client.
@@ -798,6 +813,78 @@ no location has.
 The upgrade that adds locations creates one for each location and zone already in use,
 named after its own value. Rename them to something readable afterwards.
 
+A location's name becomes part of a Skylar One device name when a test is added there
+([A test at more than one location](#a-test-at-more-than-one-location)), so a name may not
+contain `&`, `#`, `%` or `+`, and a rename that would make such a device name longer than
+128 characters is refused. The Deployment page lists older names that hold one of those
+characters. A rename keeps the former name, so a Skylar One device that still carries it
+keeps collecting.
+
+### A test at more than one location
+
+A test runs from one location, its **home location**: the location in its labels, or the
+default location. On a control plane an Admin can add more, and the test then runs at each
+of them, on a worker there, on its own schedule. The locations' runs of one scheduled slot
+start within seconds of each other.
+
+**Adding and removing.** On the test's page, the **Locations** panel lists each location
+the test runs from, home first, with its state (*Passing*, *Failing*, *Worker lost*,
+*Stale*, *Unplaceable*, or *No runs yet*), which worker holds it and its newest run.
+Admins choose a location and press **Add location**, or **Remove** beside one (also
+`POST`/`DELETE /api/tests/:name/locations`). A new location reads *No runs yet* until a
+worker there takes the test. The rules:
+
+- **A test cannot hold a geo-only location and a network at the same geo.** A geo-only
+  location, such as *London*, runs at any network there, so it would overlap *London /
+  Outside*. When the home is the geo, the refusal asks you to **narrow the home to a
+  network first**.
+- **The home's location can change only while it is the test's only location**, with the
+  location editor beside its groups. Its Skylar One device stays where its history is.
+- **A test's last location cannot be removed.**
+- **Removing the home location** is allowed while another remains. The panel asks first:
+  the home's Skylar One device stays and collects nothing, and the home stays listed as
+  *Removed* with **Add back**. While it is removed, a code change's test run runs at the
+  earliest-added location left. Adding it back makes it the home again.
+- **Removing a location** stops the test's runs there and keeps the runs it already made.
+- **The name `<test> @ <location>` must fit in 128 characters**, because it becomes that
+  location's Skylar One device name. The refusal names the limit. It must also differ
+  from every group and test name by more than punctuation and case, or Skylar One would
+  collect that group or test instead; the refusal names which.
+
+**Each location is placed on its own.** A location needs a worker there that supplies
+every credential the test declares; one that has none reads *Unplaceable* with the reason
+and the other locations keep running. One worker never holds two locations of the same
+test. A lost worker opens a monitor gap at its location only.
+
+**Where else it passes.** When a run fails, the monitor records what each of the test's
+other locations' runs from the **same scheduled slot** did: **passed**, **failed**,
+**could not test** (the monitor itself failed there), **waiting** (its run is not stored
+yet) or **no result** (none within one of the test's intervals). A Run now failure is
+compared with the other locations' runs from the same press. The failure's run page shows
+this under *At the test's other locations*, beside the likely cause, with each location's
+current name and its run, linked while the run is kept. It is recorded when the failure
+is stored, so an old failure still shows what the other locations did at the time, not
+what they do today. Waiting changes to the real result as soon as it arrives, and to *no
+result* once the interval has passed; after that it never changes. It is a fact beside
+the likely cause and never changes it, or any figure.
+
+**Where the monitor shows it:**
+
+- **Overview tiles and the Tests list** show the worst location, and how many locations
+  are in that state: *failing from 1 of 2 locations*.
+- **The Runs tab** has a *Location* column and a filter by location.
+- **The Failures list** names each failure's location.
+- **The Performance tab's** Apdex and Web Vitals figures are the home location's; a line
+  under them names the other locations.
+- **Traces** are kept two per test **at each location**: a failure at one location never
+  replaces another's.
+- **SLOs** count every location ([How the figures are counted](#how-the-figures-are-counted)).
+- **Skylar One** has a device per location
+  ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
+
+An all-in-one monitor offers no extra locations, and a test at one location looks as it
+always did.
+
 ### Run now, test runs and change trials
 
 On a control plane these are sent to a worker, which starts them on its next report
@@ -805,6 +892,10 @@ On a control plane these are sent to a worker, which starts them on its next rep
 
 - **Run now** and a code change's test run go to the worker that holds the test, never to
   another, so they cannot overlap its scheduled run.
+- **Run now of a test at more than one location** goes to the worker at each location,
+  and the message says where it was sent, where a run was already in progress, and where
+  no worker could take it and why. A code change's test run goes only to the home
+  location's worker (while the home is removed, the earliest-added location's).
 - A draft's test run goes to a worker that the draft's labels and declared credentials
   make eligible.
 
@@ -854,9 +945,10 @@ worker checks endpoints (a worker on an older release, or none there).
 | revoked | Revoked by an Admin |
 
 Admins also see the locations ([Locations](#locations)), the join-token form, the tokens issued, and the enrolled workers with a
-**Revoke** button.
+**Revoke** button. A *Location names Skylar One cannot take* row lists any location whose
+name holds `&`, `#`, `%` or `+`.
 
-Tester health (`/api/monitor/status`) has six more details on a control plane. None
+Tester health (`/api/monitor/status`) has seven more details on a control plane. None
 of them carries a worker's name, labels, zone, address or credential names; those appear
 only on the Deployment page.
 
@@ -868,6 +960,11 @@ only on the Deployment page.
 | `lease_lapsed` | `monitor_failure`, or `stale` when it is why the test is late | The worker lost contact with the control plane long enough to stop running the test for a while |
 | `buffer_overflow` | `monitor_failure`, or `stale` | The worker dropped results it could not deliver (more than 45 minutes or 1 GB of them), so runs from that stretch are lost |
 | `vault_blocked_on_worker` | `vault_unreachable` | The test's latest attempt ran on a worker that could not get its credentials from the vault. Check that worker's vault client. The vault alert fires on it as before |
+| `location_removed` | `ok` | The test's home location was removed while it runs from others. Its row stays so its Skylar One device keeps its history |
+
+For a test at more than one location, each location has its own row, judged from that
+location's runs and worker: the home's row under the test's name, and each added
+location's as `<test> @ <location>`.
 
 The full meanings are in the Monitor Health application's definition,
 [`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml).
@@ -964,6 +1061,15 @@ own.
 `data/synth-monitor.db`, remove `SYNTH_ROLE` (or leave it unset) and start the monitor. It
 runs every test itself again. Runs recorded since the conversion are not in the backup.
 
+**Skylar One with PowerPack v0.12.** On an all-in-one monitor every test sits under the one
+location its Admin named (or *This monitor*). After the conversion each test sits under its
+real location on the control plane, so its device moves once more. It keeps its unique
+identifier, so SL1 moves it rather than making another. The old location devices are left
+empty ([Devices left behind](04-connecting-skylar-one.md#devices-left-behind)). The all-in-one
+location name is not carried across: on a control plane each location is named on its
+own. Until a test's location is known (no location label, and no default location before
+the first worker reports), it sits under a location device named *This monitor*.
+
 Before you start, an all-in-one monitor's Deployment page has a **Ready for workers** row.
 It says whether anything stored in the database would block the split. It does not read the
 spec files or know your planned workers, so run the pre-flight as well.
@@ -979,6 +1085,182 @@ spec files or know your planned workers, so run the pre-flight as well.
   results be delivered before the worker leaves.
 - **Every container:** shared memory for Chromium, and the PID and memory limits the
   concurrency cap is derived from ([Capacity](#capacity)).
+- **A worker on a plain Docker or Podman host:** `docker-compose.worker.yml`, beside the
+  other compose files, defines one `worker` service with all of the above: its own volume,
+  `init`, a PID limit, shared memory and a stop grace period longer than a run. It has no
+  nginx and no ports. Start it as its own compose project, so it can share a host with a
+  control plane started from `docker-compose.yml`:
+
+  ```bash
+  docker compose -p synth-worker -f docker-compose.worker.yml up -d worker
+  ```
+
+  It reads `SYNTH_CONTROL_PLANE_URL`, `SYNTH_JOIN_TOKEN` and
+  `SYNTH_CONTROL_PLANE_FINGERPRINT` (or `SYNTH_CONTROL_PLANE_CA`, a path inside the
+  container to a CA bundle you mount with an override) from the shell or a `.env` beside
+  it, and runs the same image as the control plane: build it from a clone of the
+  repository, or load the release's images first. With Podman, use `podman compose` with
+  Docker Compose as the provider, as for the monitor (`PODMAN-DEPLOY.md`). Add the
+  credential variables its tests read to the file's `environment`, or with an override.
+
+### Is it the application, or our network path?
+
+A test fails. Is the application down, or is something between your users and the
+application broken: public DNS, a firewall, the load balancer, the certificate the
+internet is served? Run the same test from inside your network and from outside it. When
+it fails from one and passes from the other, the application is up and the path is
+broken, and the Skylar One event says so before anyone opens a trace.
+
+This walkthrough sets that up with a control plane and two workers, and one test,
+*Checkout*, at both locations.
+
+```mermaid
+flowchart LR
+  subgraph inside["Your network"]
+    CP["Control plane<br/>(UI, history, SL1 endpoints)"]
+    WI["Worker: London / Inside"]
+    COL["SL1 collector"]
+  end
+  subgraph outside["Outside: a small cloud host"]
+    WO["Worker: London / Outside"]
+  end
+  APP["The application"]
+  WI -->|outbound 443| CP
+  WO -->|"outbound 443, through a rule<br/>for this address only"| CP
+  COL -->|polls 443| CP
+  WI --> APP
+  WO --> APP
+```
+
+**Before you start:**
+
+- [ ] A control plane: a monitor started with `SYNTH_ROLE=control-plane`, either new or
+      [converted](#converting-an-all-in-one-monitor), with `SYNTH_PUBLIC_URL` set.
+- [ ] Two worker hosts with Docker, or Podman with Docker Compose as its provider: one
+      inside your network, one outside it (a small cloud host is enough). Each needs the
+      monitor's image: a clone of the repository, which builds it, or the release's images
+      loaded, plus `docker-compose.worker.yml`.
+- [ ] The credential variables *Checkout* declares, for both workers. Both locations sign
+      in with the same credentials (see the usual mistakes below).
+
+**1. Create the two locations.** On the **Deployment** page, create the geo *London* with
+the network *Inside*, then the network *Outside* at *London*. Use your own names: they
+appear in Skylar One device names and events.
+
+**2. Narrow the test's home to a network.** On *Checkout*'s page, set its location to
+*London / Inside* while it is the test's only location. A test with no location runs at
+the default location, which is a geo, and a geo-only home cannot be joined by a network at
+the same geo. *London / Inside* is now its **home location**: the test's existing Skylar
+One device stands for it.
+
+**3. Start the inside worker.** On the Deployment page, issue a join token for *London /
+Inside*, and note the fingerprint shown with it. On the inside host, beside
+`docker-compose.worker.yml`, write a `.env`:
+
+```bash
+SYNTH_CONTROL_PLANE_URL=https://synth.example.internal
+SYNTH_JOIN_TOKEN=sjt_…
+SYNTH_CONTROL_PLANE_FINGERPRINT=…
+SHOP_USER=…
+SHOP_PASSWORD=…
+```
+
+and an override that hands the test's credentials to the container, `worker-credentials.yml`:
+
+```yaml
+services:
+  worker:
+    environment:
+      - SHOP_USER=${SHOP_USER}
+      - SHOP_PASSWORD=${SHOP_PASSWORD}
+```
+
+Then start it:
+
+```bash
+docker compose -p synth-worker -f docker-compose.worker.yml -f worker-credentials.yml up -d worker
+```
+
+The Deployment page lists it as *connected* within 15 seconds, with the credential names
+it holds.
+
+**4. Open a path for the outside worker, and only for it.** A worker only ever connects
+**outbound** to its control plane, on 443; nothing connects to a worker. So the outside
+worker needs one rule: the control plane's 443 **open to that worker's source address
+only**, on your firewall or security group. In the same change, set the **collector
+allowlist** in `nginx/nginx.conf` (the `geo $sl1_allowed` block: your collectors' CIDRs,
+then `default 0`; [Chapter 7](07-security.md#what-is-exposed-and-to-whom)), so the new
+address can reach the worker API and sign-in, but not the SL1 results feed.
+
+**5. Start the outside worker.** Issue a join token for *London / Outside* and start the
+worker exactly as in step 3, with `SYNTH_CONTROL_PLANE_URL` set to the address the outside
+host reaches the control plane by.
+
+**6. Add the location.** On *Checkout*'s page, in the **Locations** panel, choose *London
+/ Outside* and press **Add location**. It reads *No runs yet* until the outside worker
+takes the test, within about 15 seconds, and runs from the next scheduled slot, in step
+with the inside run.
+
+**What success looks like.**
+
+- **In the monitor:** the Locations panel lists *London / Inside* (home) and *London /
+  Outside*, each *Passing*, with its worker and its latest run. The Runs tab's *Location*
+  column shows both. The Overview tile reads as before: nothing is wrong.
+- **In Skylar One**, after the next discovery: *Checkout* (the home location) and
+  *Checkout @ London / Outside*, each collecting its own steps, and a Monitor Health row
+  for each. With PowerPack v0.12 they sit under *London / Inside* and *London / Outside*
+  location devices ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
+
+**What a failure at one location looks like.** Say the public DNS record breaks. The
+outside run fails; the inside run, which resolves through your own DNS, passes.
+
+- **In the monitor:** the *Checkout* tile reads *failing from 1 of 2 locations*, and the
+  Locations panel shows *London / Outside* as *Failing*. The failure's run page shows the
+  likely cause, *the name lookup failed on shop.example.com*, and under *At the test's
+  other locations*, *London / Inside — passed*, with the time of its run from the same
+  slot.
+- **In Skylar One:** after its second failure in a row, *Checkout @ London / Outside*
+  raises *transaction failed*:
+
+  ```text
+  Checkout... - dns ERR_NAME_NOT_RESOLVED - passes from London / Inside - https://synth.example.com/ui/t/12?location=loc-1%2Fnet-3
+  ```
+
+  *Checkout*, the inside device, stays clear.
+
+**Reading the comparison:**
+
+| The other location | What it points at |
+|---|---|
+| **passes from** | The application is up. The path from the failing location is broken: for the outside location, public DNS, the internet-facing firewall, load balancer or CDN, or the certificate served outside; for the inside location, internal DNS, a proxy or an internal firewall |
+| **also fails from** | The application, or something both paths share. Each failing location raises its own event; correlate them in Skylar One |
+| **could not test from** | The monitor failed at that location, so it says nothing about the application there. See [Monitor problems](#monitor-problems) |
+| **no result from** | That location made no run within one interval: its worker is lost or late. Its Monitor Health row and the Deployment page say why |
+
+For a moment after a failure, the other location can be *waiting*: its run from the same
+slot is not stored yet. The event leaves it out, and the message gains it a few seconds
+later, when it arrives.
+
+**The usual mistakes:**
+
+- **A geo-only home.** Adding *London / Outside* to a test whose home is *London* is
+  refused: narrow the home to *London / Inside* first (step 2). Every test that never had
+  a location has the default location, a geo, as its home.
+- **Forgetting that both locations sign in with the same credentials.** There is one set
+  per test, not one per location, and both runs sign in at about the same moment. An
+  application that allows one session per account can end one of them, which reads as a
+  failure at one location, and repeated failed sign-ins from either location can lock the
+  account for both. Use an account that allows concurrent sessions. And give **both**
+  workers the credential variables: a location whose worker lacks one reads *Unplaceable*,
+  naming the variable, and never runs.
+- **Publishing the control plane to the internet to reach the outside worker.** It is not
+  needed: the worker connects outbound. Open the control plane's 443 to that worker's
+  source address only, never to everyone, and set the collector allowlist in the same
+  change (step 4).
+- **Expecting one event for an outage seen from both places.** Each location's device
+  raises its own; the monitor never merges them.
+- **Reading the Performance tab as both locations.** Its Apdex and Web Vitals figures are
+  the home location's; the line under them names the others. SLOs count both.
 
 ## Retention and storage
 
@@ -1134,8 +1416,9 @@ the evidence tables, its reporter records neither, and the whole-run event text 
 it did before.
 
 **Shorter event links and new SL1 fields (v0.28.0, no schema change).** This release
-prepares the monitor for PowerPack v0.11. Every change to the SL1 payload is additive, so
-PowerPack v0.10 keeps collecting unchanged. Read these before upgrading:
+prepares the monitor for the PowerPack's next changes, planned as v0.11 and shipped in
+PowerPack v0.12. Every change to the SL1 payload is additive, so PowerPack v0.10 keeps
+collecting unchanged. Read these before upgrading:
 
 - **Event links change shape.** Links in SL1 events now carry the test's id,
   `https://<monitor>/ui/t/12` for the latest failure and `…/ui/t/12/performance` for the
@@ -1153,7 +1436,7 @@ PowerPack v0.10 keeps collecting unchanged. Read these before upgrading:
 - **New fields.** `step_label` on every row, `availability_24h_pct` on each whole-run
   row, `event_text` and the figures in percent on each SLO row, and `event_text` on each
   endpoint row ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)).
-  PowerPack v0.11 collects them. Ids are readable without a session
+  PowerPack v0.12 collects them. Ids are readable without a session
   ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
 
 Rolling back below v0.28.0 needs nothing: the older build sends name-keyed links again,
@@ -1170,6 +1453,86 @@ host-first name.
 
 Rolling back below v0.28.1: v0.28.0 finds an endpoint only by its `endpoint:` name, so a
 device already renamed host first stops collecting until it is renamed back.
+
+**v0.29.0** migrates the database twice, to schema 33 and then 34, and brings PowerPack
+v0.12. Read both notes below; from v0.26.x, read the v0.28.0 and v0.28.1 notes above as
+well. Upgrade every monitor before PowerPack v0.12 goes on the SL1 that polls it.
+
+**A test at more than one location (v0.29.0, schema 33).** This release lets a test on a control
+plane run from several locations. The upgrade adds a location column to runs, attempts
+and monitor gaps, a comparison column to runs, and four tables, all empty, with no
+backfill: every existing run, count and placement is the home location's, as it was. An
+all-in-one monitor is unchanged. Nothing about any test changes until an Admin adds a
+second location to it:
+
+- **Workers need no upgrade for it.** There is no worker protocol or bundle change, and a
+  worker on the previous release runs an added location's tests. Upgrade the control
+  plane before its workers, as always.
+- **Skylar One.** A test at one location keeps its device, its step indexes and its event
+  text byte for byte. Once a test gains a location, PowerPack v0.10 makes that location's
+  `<test> @ <location>` device directly under the root; PowerPack v0.12 nests the devices
+  under location devices
+  ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
+- **Location names** may no longer contain `&`, `#`, `%` or `+`. The Deployment page lists
+  any existing location whose name does; rename it before adding a test there.
+
+**Rolling back below schema 33** starts the older build, which ignores the location
+tables and columns. Before you do, know what it does with a test at more than one
+location:
+
+- **Added locations stop running.** The older build does not know their placements and
+  releases them; only the home location runs.
+- **Their runs fold into the home's history.** The older build reads a test's runs by name,
+  so the runs the added locations already made appear as the test's own: on its Runs tab,
+  in its failure streak and Apdex window, and on its Skylar One device. This lasts until
+  they age out of retention (30 days for runs, 90 for the scheduler log).
+- **The counts stay apart.** The added locations' hourly and availability counts are in
+  their own tables, which the older build never reads, so its SLOs count the home only.
+- **The `<test> @ <location>` devices collect nothing.**
+
+Upgrading again places the added locations again; the runs made while rolled back are the
+home's.
+
+**Applications and the device tree (v0.29.0, schema 34).** This release prepares the
+monitor for PowerPack v0.12, which arranges Skylar One's devices into a tree: containers under the
+root, tests by Application and then location, and a device per worker
+([Chapter 4](04-connecting-skylar-one.md#the-device-tree)). The upgrade adds a table of
+Applications and their former names, a test's Application, the figures a worker reports and
+the all-in-one location name. Every change to the SL1 payload is additive, so PowerPack
+v0.10 keeps collecting unchanged. Read these before upgrading:
+
+- **Each test's first group becomes its Application.** The upgrade creates one Application
+  for each distinct first group among the tests, ignoring case and spelled as the oldest
+  test has it, and gives each test its first group's Application. Groups in other
+  positions are never read, and no test's groups change. A test with no groups starts with
+  no Application, and so does a test whose first group could not name a Skylar One device
+  (over 128 characters, or holding `&`, `#`, `%` or `+`) or is *Undeclared*: in Skylar One
+  those tests sit under *Undeclared*. Review the list on the Deployment page afterwards,
+  and rename, delete or assign as you see fit. A new test always starts with none.
+- **Upgrade every monitor before PowerPack v0.12 goes on the SL1 that polls it.** v0.12's
+  root applications read only what this release sends: against a monitor still below
+  schema 34 they create nothing new and leave its existing devices where they are,
+  collecting, and once that monitor is upgraded its devices move into the tree with their
+  ids. Install v0.12 **over** the installed PowerPack, which keeps every application id,
+  alignment and the collected history, and moves each existing test, SLO and endpoint
+  device once under its new parent, keeping its id. Deleting the PowerPack and
+  reinstalling it instead loses the history collected before the delete, and the devices
+  of a root whose monitor is below schema 34 must then be re-aligned by hand. The steps
+  are in [Chapter 4](04-connecting-skylar-one.md#moving-to-v012-from-the-flat-tree): raise
+  a short *Component Purge Timeout* during the move, and on a control plane align *Synth
+  Monitor: Workers* on the root by hand.
+- **Workers report their cap and build.** A worker on this release sends its concurrency
+  cap and build version with each sync, for its Skylar One device. There is no protocol
+  change: a worker on the previous release keeps working, and its figures read blank until
+  it is upgraded. Upgrade the control plane before its workers, as always.
+- **The all-in-one location name** starts unset, and Skylar One calls the location *This
+  monitor* until an Admin names it on the Deployment page.
+
+**Rolling back below schema 34** starts the older build, which ignores the Applications,
+the reported figures and the location name; they are kept, and used again after upgrading,
+which does not repeat the first-group step. The older build sends none of the tree's
+fields, so under PowerPack v0.12 every device below the root stops being discovered, and
+stays only while the vanish timeouts are off. Do not roll back a monitor that v0.12 polls.
 
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops

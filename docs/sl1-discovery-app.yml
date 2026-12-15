@@ -1,41 +1,65 @@
 # SL1 Dynamic Application: "Synth Monitor: Discovery" (Snippet Configuration)
 #
-# The readable source of truth for the discovery Dynamic Application shipped in
-# the Synthetic Monitor PowerPack. You do not need to build this by hand:
-# import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
-# exists so the definition can be reviewed and diffed, and rebuilt if needed.
-# tests/unit/sl1-discovery-app.test.ts holds it to the payload.
+# The readable source of truth for the root discovery Dynamic Application
+# shipped in the Synthetic Monitor PowerPack. You do not need to build this by
+# hand: import the PowerPack (docs/manual/04-connecting-skylar-one.md). This
+# file exists so the definition can be reviewed and diffed, and rebuilt if
+# needed. tests/unit/sl1-discovery-app.test.ts holds it to the payload, and
+# tests/integration/sl1-replay.test.ts builds the whole tree from it and the
+# apps below it, against an all-in-one monitor and a control plane.
 #
-# ─── Proven on SL1 12.5.5 ───────────────────────────────────────
+# ─── Status ─────────────────────────────────────────────────────
 #
-# Built and run on a test SL1 (12.5.5, Low-code Tools v104):
+# PowerPack v0.12 (proven in the lab on 12.3.1 and 12.5.5) changes this app in
+# place: the same app, under the same GUID, now makes the Tests container
+# instead of a device per test. PowerPacks v0.8 to v0.10 shipped it making
+# test devices directly under the root. The PowerPack install updates an app
+# by its GUID and keeps its alignments (proven for v0.10 over v0.9), so every
+# root that carries it today picks up the new job with nobody unaligning
+# anything.
+#
+# What earlier builds proved, and still holds:
 #
 #   - A collection object is marked as a component identifier on the
 #     Collections page ("Component Identifier"); SL1 stores Device Name as
-#     map type 5 and Unique Identifier as map type 1.
-#   - The component class is assigned through the class's Dynamic App
-#     Alignment ("Synthetic Monitor | Test" names this app); no Class
-#     Identifier objects are needed.
-#   - ${silo_comp_name} is the device's own name on a component device as on a
-#     virtual one (the low-code framework sets it from device.name), so the
-#     Steps and Transactions apps resolve the test name unchanged.
-#   - The Guided Discovery card ("Synthetic Monitor" under Devices > Add
-#     Devices) is a workflow the PowerPack carries. It creates the root device
-#     of class "Synthetic Monitor | Monitor" and aligns this app and Monitor
-#     Health with the credential the administrator picks.
-
-# ─── Why this exists ────────────────────────────────────────────
+#     map type 5 and Unique Identifier as map type 1 (12.5.5).
+#   - The component class is assigned through the app's alignment; no Class
+#     Identifier objects are needed when an app makes one class.
+#   - SL1 has no class-level app alignment: a discovered component gets every
+#     app on the Component tab of the app that discovered it, whatever its
+#     class (lab proofs on 12.3.1 and 12.5.5). So each kind of device has its
+#     own discovery app, and each app makes one class.
+#   - Test devices moved from the root to a new parent keep their device id
+#     and collected history when the app that lists them changes, and the
+#     app that listed them before stops listing them (lab pass on 12.3.1 and
+#     12.5.5, the location level).
 #
-# Without it, every test needs a virtual device created and two apps aligned by
-# hand, and a new test is invisible to SL1 until someone remembers to do that.
-# With it, an administrator creates ONE root device per monitor; this app reads
-# the monitor's test list and SL1 creates a component device for every test,
-# directly under the root, on every discovery cycle. A new test gets its device
-# on the next cycle with nobody touching SL1.
+# ─── Why this changed ───────────────────────────────────────────
 #
-# One component device per test, directly under the root, and no group level:
-# a component device has exactly one parent and a test can sit in several
-# groups, so a group level would duplicate tests or drop groups.
+# A flat list of every test, SLO and endpoint under the root is hard to read
+# at a dozen tests and unusable at forty, and a test at several locations adds
+# a device for each. PowerPack v0.12 arranges the tree:
+#
+#   Root (Synthetic Monitor | Monitor)
+#     Tests                          (Container)     this app
+#       Shop                         (Application)   Applications
+#         Ashburn / DMZ              (Location)      Application Locations
+#           Checkout                 (Test)          Location Discovery
+#         Ashburn / Internal         (Location)
+#           Checkout @ Ashburn / Internal
+#       Undeclared                   (Application)
+#         ...
+#     SLOs                           (Container)     SLO Discovery
+#       Checkout journey             (SLO)           SLO Devices
+#     Endpoints                      (Container)     Endpoint Discovery
+#       shop.example.com:443         (Endpoint)      Endpoint Devices
+#     Workers                        (Container)     Workers (control plane)
+#       Ashburn / DMZ worker 7       (Worker)        Worker Discovery
+#
+# Test devices keep their identity (%U, the test's key) at every level, so
+# installing v0.12 moves each existing test device under its location device,
+# with its id, history and open events. This app no longer lists tests, which
+# is what stops the root reporting a test that its location device now holds.
 #
 # ─── Application ────────────────────────────────────────────────
 #
@@ -47,6 +71,7 @@
 #   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
 #                           Required - Stop Collection
 #   Component Mapping:      ON
+#   GUID:                   unchanged from PowerPack v0.10 (changed in place)
 #   Align to:               the monitor's root device, with the same
 #                           Basic/Snippet credential as the other apps. The
 #                           credential supplies host and port; the objects
@@ -57,91 +82,84 @@
 # SL1's Device Class field holds at most 48 characters.
 #
 #   Root Device Class:      Synthetic Monitor | Monitor
-#   Component Device Class: Synthetic Monitor | Test
+#   Component Device Class: Synthetic Monitor | Container
 #
-# The root class aligns this app and "Synth Monitor: Monitor Health"
-# (sl1-monitor-health-app.yml), so staleness and vault state are reported once,
-# on the monitor, for every test. From PowerPack v0.9 the
-# root class's alignment also lists "Synth Monitor: SLO Discovery"
-# (sl1-slo-discovery-app.yml), which creates one "Synthetic Monitor | SLO"
-# component per SLO beside the test devices. This app is unchanged by it.
+# The root class aligns this app, "Synth Monitor: Monitor Health"
+# (sl1-monitor-health-app.yml), "Synth Monitor: SLO Discovery"
+# (sl1-slo-discovery-app.yml), "Synth Monitor: Endpoint Discovery"
+# (sl1-endpoint-discovery-app.yml) and, from v0.12, "Synth Monitor: Workers"
+# (sl1-workers-app.yml). Monitor Health stays on the root and reports every
+# test there.
 #
-# The component class is assigned through this app's own alignment: every
-# component it discovers is a test, so no Class Identifier objects are needed.
+# The four containers (Tests, SLOs, Endpoints, Workers) share one class; each
+# is made by its own root app, so each carries its own Component tab.
 #
 # ─── Component tab ──────────────────────────────────────────────
 #
-# Every discovered test device is aligned these two apps, unchanged:
+# The Tests container is aligned one app, and only one:
 #
-#   Component Tab App:      Synth Monitor: Steps
-#   Component Tab App:      Synth Monitor: Transactions
+#   Component Tab App:      Synth Monitor: Applications
 #
-# They request `?group=${silo_comp_name}`. On a test device that name is the
-# test's own name, and the monitor resolves a test name there when no group
-# matches it, so the same apps collect one test on a test device and a whole
-# group on a group device. Group devices keep collecting exactly as before.
+# "Synth Monitor: Applications" (sl1-applications-app.yml) lists the
+# Applications under it. Steps and Transactions are no longer on this tab:
+# they are on Location Discovery's, so only test devices carry them. A test
+# device made by an earlier version of this app keeps the Steps and
+# Transactions it was aligned when it moves.
 #
 # ─── What it reads ──────────────────────────────────────────────
 #
-# GET /api/monitor/status, unchanged: no new route, no new field, no query
-# string. It already lists every test the monitor owns by name, unauthenticated,
-# so nothing widens the auth-exempt surface. Drafts and test runs are never in
-# it, so they are never discovered. A disabled test IS in it and keeps its
-# device; Monitor Health on the root reports it as `ok` with detail `disabled`.
+# GET /api/monitor/status, with no query string. The monitor lists its
+# containers in `containers[]`; this app takes the Tests row only. A monitor
+# below the schema that sends `containers[]` sends none, and each object then
+# returns an empty list (`|| []`), never null. So every monitor an SL1 stack
+# polls is upgraded before PowerPack v0.12 is installed there: a monitor still
+# below it would list no container, and its tests would go undiscovered until
+# it is upgraded.
 #
-# Discovery maps names only. It reads no other field.
+# Discovery maps names and identities only. It reads no other field.
 
 # ─── Collection Object 1: Device Name ───────────────────────────
 #
-#   Object Name:          Test Name
+#   Object Name:          Container Name
 #   Class Type:           Config Character [10]
 #   Group:                1
 #   Component Identifier: Device Name
 #
-# The component device's name (%N) is the test's name.
+# The component device's name (%N): "Tests".
 
 low_code:
   version: 2
   steps:
-    # No query string: discovery must see every test the monitor owns.
+    # No query string: the root's own answer lists the containers.
     - http:
         uri: "/api/monitor/status"
         verify: false
 
     - json
 
-    # One row per test, indexed by its SL1 key (see "The index" below).
+    # The Tests row only, indexed by its identity (see Object 2).
     - jmespath:
-        value: "tests[].{_index: test_key || test_name, _value: test_name}"
+        value: "containers[?container_key == 'container:tests'].{_index: container_key, _value: container_name} || `[]`"
         index: true
 
 # ─── Collection Object 2: Unique Identifier ─────────────────────
 #
-#   Object Name:          Test ID
+#   Object Name:          Container ID
 #   Class Type:           Config Character [10]
 #   Group:                1
 #   Component Identifier: Unique Identifier
 #
-# The component's identity under its root (%U) is the test's SL1 key,
-# `test_key`, which SL1 keeps unique per root device: a test is one device,
-# and the same test polled twice is the same device. The key never changes
-# when the test is renamed, so a rename changes %N and nothing else: SL1
-# renames the device in place on its next discovery, keeping its collected
-# data -- provided the device's "Preserve Hostname" is off; with it on, SL1
-# keeps the old name and the device keeps polling the monitor by it, which
-# the monitor still answers.
+# The component's identity under its root (%U): `container:tests`. The
+# `container:` prefix keeps it from any test, SLO, endpoint, Application,
+# location or worker identity under the same root. The one remaining clash is
+# a test that existed before monitor v29 literally named `container:tests`
+# (its key is its name); do not name a test that way.
 #
-# For a test that existed before monitor v29 the key IS its name, so devices
-# discovered before this PowerPack keep their identity. `|| test_name` keeps
-# this app correct against a monitor older than v29, which sends no
-# test_key: there it reads exactly as the previous PowerPack did.
+# NO GUID (%G), deliberately. A GUID must be unique across ALL of SL1, so two
+# monitors would re-parent each other's Tests containers on every cycle. The
+# identifier is scoped to its root.
 #
-# NO GUID (%G) is mapped, deliberately. A GUID must be unique across ALL of SL1,
-# so two monitors that each have a test of the same name would re-parent each
-# other's devices on every cycle. The identifier is scoped to its root.
-#
-# The _index MUST match Object 1's so SL1 pairs them per test. Both are the
-# key, not the name, so the pairing survives a rename.
+# The _index MUST match Object 1's so SL1 pairs them.
 #
 # low_code:
 #   version: 2
@@ -151,38 +169,32 @@ low_code:
 #         verify: false
 #     - json
 #     - jmespath:
-#         value: "tests[].{_index: test_key || test_name, _value: test_key || test_name}"
+#         value: "containers[?container_key == 'container:tests'].{_index: container_key, _value: container_key} || `[]`"
 #         index: true
 
 # ─── The payload ────────────────────────────────────────────────
 #
-# One row per test (see sl1-monitor-health-app.yml for every field):
+# The root's answer keeps every key earlier PowerPacks read (`tests[]`, and
+# `locations[]` on a control plane) and adds the tree's arrays after them:
 #
 #   {
 #     "container_id": "synth-monitor-01",
-#     "polled_at": "2026-09-02T15:05:57.246Z",
-#     "tests": [
-#       {
-#         "test_name": "Checkout Transaction",
-#         "test_key": "Checkout Transaction",
-#         "monitor_state": "ok",
-#         "detail": "running_to_schedule",
-#         "last_run": "2026-09-02 15:00:03",
-#         "seconds_since_last_run": 354
-#       }
-#     ]
+#     "polled_at": "2026-12-13T15:05:57.246Z",
+#     "tests": [ ... ],
+#     "containers": [
+#       { "container_name": "Tests", "container_key": "container:tests" },
+#       { "container_name": "SLOs", "container_key": "container:slos" },
+#       { "container_name": "Endpoints", "container_key": "container:endpoints" },
+#       { "container_name": "Workers", "container_key": "container:workers" }
+#     ],
+#     "applications": [ ... ],
+#     "workers": [ ... ]
 #   }
 #
-# Both objects return, for that poll:
+# (Workers, and `workers[]`, on a control plane only.) Both objects return,
+# for that poll:
 #
-#   Checkout Transaction  ->  Checkout Transaction
+#   container:tests  ->  Tests / container:tests
 #
-# so SL1 creates (or confirms) one "Synthetic Monitor | Test" device named
-# "Checkout Transaction" under the root.
-#
-# ─── Test names ─────────────────────────────────────────────────
-#
-# A test's name becomes a device name and a request parameter. The Deployment
-# page warns about names SL1 cannot hold as a device name and names that clash
-# with a group. A test cannot be renamed, so the device keeps its name for the
-# test's life.
+# so SL1 creates (or confirms) one "Synthetic Monitor | Container" device
+# named "Tests" under the root.

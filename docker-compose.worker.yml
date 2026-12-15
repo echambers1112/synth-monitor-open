@@ -1,0 +1,53 @@
+# A worker for a control plane: runs the tests placed at its location and ships
+# the results back. It has no UI, no database of the monitor's own and no nginx.
+# Use it on a host that runs workers, with the same image as the control plane.
+#
+#   docker compose -p synth-worker -f docker-compose.worker.yml up -d
+#
+# The -p keeps it a separate project, so it can share a host with a control
+# plane started from docker-compose.yml. Podman users run it with Docker Compose
+# as the provider (see PODMAN-DEPLOY.md).
+#
+# Set these in the shell or in a .env file beside this one:
+#   SYNTH_CONTROL_PLANE_URL          https:// address of the control plane
+#   SYNTH_JOIN_TOKEN                 a join token issued on the Deployment page;
+#                                    used once, then the worker keeps its own
+#                                    credential on its volume
+#   SYNTH_CONTROL_PLANE_FINGERPRINT  SHA-256 fingerprint of the control plane's
+#                                    certificate. A worker will not start without
+#                                    this or SYNTH_CONTROL_PLANE_CA, a PEM bundle
+#                                    path inside the container (mount the file
+#                                    with a compose override).
+services:
+  worker:
+    build:
+      context: .
+      target: production
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.29.0}
+    # tini as PID 1 reaps orphaned Chromium processes, as on the monitor.
+    init: true
+    # About 100 tasks per concurrent run; the worker derives its concurrency cap
+    # from this limit as the monitor does.
+    pids_limit: 1024
+    # Chromium's shared memory; the default 64 MB crashes pages under load.
+    shm_size: 1gb
+    # The worker's own volume: its credential, its state and the traces it keeps.
+    # Never the control plane's data.
+    volumes:
+      - worker-data:/data
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - SYNTH_ROLE=worker
+      - DB_PATH=/data/synth-monitor.db
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - SYNTH_CONTROL_PLANE_URL=${SYNTH_CONTROL_PLANE_URL:?set SYNTH_CONTROL_PLANE_URL to the control plane's https:// address}
+      - SYNTH_JOIN_TOKEN=${SYNTH_JOIN_TOKEN:-}
+      - SYNTH_CONTROL_PLANE_FINGERPRINT=${SYNTH_CONTROL_PLANE_FINGERPRINT:-}
+      - SYNTH_CONTROL_PLANE_CA=${SYNTH_CONTROL_PLANE_CA:-}
+    restart: unless-stopped
+    # On SIGTERM the worker stops starting runs and lets those in progress
+    # finish, up to the five-minute watchdog, then ships what they stored.
+    stop_grace_period: 5m30s
+
+volumes:
+  worker-data:

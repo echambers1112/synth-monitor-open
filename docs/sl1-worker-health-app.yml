@@ -1,0 +1,167 @@
+# SL1 Dynamic Application: "Synth Monitor: Worker Health" (Snippet Configuration)
+#
+# The readable source of truth for the Dynamic Application that collects one
+# worker's health on its worker device (PowerPack v0.12, proven in the lab
+# on 12.3.1 and 12.5.5). Import the PowerPack rather than building it.
+# tests/unit/sl1-worker-health-app.test.ts holds it to the payload, and
+# tests/integration/sl1-replay.test.ts collects it from a control plane.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# A worker device (sl1-worker-discovery-app.yml) shows that worker's health:
+# when it last synced with the control plane, how long ago that was, and the
+# concurrency cap and build version it last reported. An operator sees at a
+# glance which worker went quiet and which runs an older build.
+#
+# A test whose worker goes quiet already reports it through Monitor Health on
+# the root (`stale` / `worker_lost`, with its own alert). This app adds the
+# worker's side of the story and raises no event of its own.
+#
+# ─── Why Configuration ──────────────────────────────────────────
+#
+# The values are the worker's last reported facts, read for their current
+# value and their change history (a new build version, a changed cap), as
+# Monitor Health reads a test's state. Seconds since last seen is collected
+# the same way Monitor Health collects seconds since last run: as context.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Worker Health
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 5 Minutes
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      OFF
+#   GUID:                   new in PowerPack v0.12
+#   Align to:               every worker device, by the Component tab of
+#                           "Synth Monitor: Worker Discovery", which made it.
+#                           The device inherits the root's Basic/Snippet
+#                           credential.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status?worker=${silo_comp_uid}: the worker device's own
+# identity, `worker:<id>`. The monitor answers `workers[]` with that worker's
+# one row, or an empty list for a worker it does not know or has revoked,
+# never an error. It reads only the id at the end of the value, so it would
+# accept the device's name too, but the identity is what is sent: a location
+# name near its maximum length can make the device's name longer than SL1's
+# 128 characters, and SL1 would cut off the id. The lab proved that
+# `${silo_comp_uid}` expands to the component's unique identifier on 12.3 and
+# 12.5, percent-encoding only spaces (an identity has none).
+#
+# A worker that has never synced has no last-seen time, and a worker older
+# than this release reports no cap or version. The monitor sends those as
+# null; each object below leaves such a row out, so SL1 never receives a null
+# and the device shows the figure blank.
+
+# ─── Collection Object 1: Last Seen ─────────────────────────────
+#
+#   Object Name: Last Seen
+#   Class Type:  Config Character [10]
+#   Group:       1
+#
+# When the worker last synced with the control plane (ISO 8601, UTC).
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/monitor/status?worker=${silo_comp_uid}"
+        verify: false
+
+    - json
+
+    # The worker's one row, indexed by its identity, when it has synced.
+    - jmespath:
+        value: "workers[?last_seen != `null`].{_index: worker_key, _value: last_seen} || `[]`"
+        index: true
+
+# ─── Collection Object 2: Seconds Since Last Seen ───────────────
+#
+#   Object Name: Seconds Since Last Seen
+#   Class Type:  Config Numeric [15]
+#   Group:       1
+#
+# How long ago, in seconds, at the time of the poll.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status?worker=${silo_comp_uid}"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "workers[?seconds_since_last_seen != `null`].{_index: worker_key, _value: seconds_since_last_seen} || `[]`"
+#         index: true
+
+# ─── Collection Object 3: Reported Cap ──────────────────────────
+#
+#   Object Name: Reported Cap
+#   Class Type:  Config Numeric [15]
+#   Group:       1
+#
+# The most tests the worker runs at once, as it last reported. Blank until
+# the worker reports one.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status?worker=${silo_comp_uid}"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "workers[?reported_cap != `null`].{_index: worker_key, _value: reported_cap} || `[]`"
+#         index: true
+
+# ─── Collection Object 4: Reported Version ──────────────────────
+#
+#   Object Name: Reported Version
+#   Class Type:  Config Character [10]
+#   Group:       1
+#
+# The build the worker runs, as it last reported. Blank until the worker
+# reports one. Compare it with the control plane's own build on /api/health.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status?worker=${silo_comp_uid}"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "workers[?reported_version != `null`].{_index: worker_key, _value: reported_version} || `[]`"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# GET /api/monitor/status?worker=worker:7:
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-12-13T15:05:57.246Z",
+#     "workers": [
+#       {
+#         "device_name": "Ashburn / DMZ worker 7",
+#         "worker_key": "worker:7",
+#         "location_name": "Ashburn / DMZ",
+#         "last_seen": "2026-12-13T15:05:41.000Z",
+#         "seconds_since_last_seen": 16,
+#         "reported_cap": 4,
+#         "reported_version": "abc1234"
+#       }
+#     ]
+#   }
+#
+# The objects return, for that poll:
+#
+#   worker:7  ->  2026-12-13T15:05:41.000Z / 16 / 4 / abc1234
+#
+# ─── Alerting ───────────────────────────────────────────────────
+#
+# None. A quiet worker's tests already raise Monitor Health's stale alert on
+# the root, naming each test.

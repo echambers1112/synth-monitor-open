@@ -40,6 +40,20 @@ means something only to this monitor, and the page it opens needs a session. The
 row also carries the test's availability over the last 24 hours, the figure an SLO on that
 test alone would show.
 
+On a control plane, a test can run from more than one location, and then the SL1 endpoints
+also carry **location display names**: in the `<test> @ <location>` device names, in the
+event text (*passes from London / Outside*), and in tester health's list of locations.
+That was accepted because the names are what tells an operator where a failure is, and
+device names already carry them. Choose location names you are content for anyone who can
+reach those paths to read. They never carry an address, a worker's name, a credential name
+or a resolver.
+
+From schema 34, for Skylar One's device tree, tester health also carries **Application
+names**, the all-in-one location name an Admin sets, and on a control plane each worker's
+id on the monitor with its location's name, when it last synced and the concurrency cap and
+build version it last reported. Choose Application names as you would group names, which
+reach Skylar One already. A worker's own name never leaves the signed-in pages.
+
 To narrow who can reach the SL1 paths, nginx carries a **collector allowlist**: the
 `geo $sl1_allowed` block in `nginx/nginx.conf`. It ships open. Add your collectors' CIDRs,
 set `default 0`, and rebuild the nginx image. Pair this with a firewall rule on 443.

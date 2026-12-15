@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: Endpoint" (Snippet Performance)
 #
 # The readable source of truth for the endpoint Dynamic Application, shipped
-# in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1 (v0.11 adds Event
+# in Synthetic Monitor PowerPack v0.10, built on SL1 12.3.1 (v0.12 adds Event
 # Text and links every message through %L). This file exists
 # so the definition can be reviewed and diffed, and rebuilt if needed. tests/unit/sl1-endpoint-apps.test.ts
 # holds it to the payload and replays its alert formulas.
@@ -140,7 +140,7 @@ low_code:
 #   not_applicable for an IP address, or not_checked)
 #     value: "endpoints[].{_index: endpoint_key, _value: dns_state}"
 #
-#   Event Text (v0.11: the SL1 name and a link to the endpoint's page on the
+#   Event Text (v0.12: the SL1 name and a link to the endpoint's page on the
 #   monitor, `<name> - <base>/ui/endpoints/<id>`, at most 128 characters;
 #   the name alone without a public URL; never empty)
 #     value: "endpoints[].{_index: endpoint_key, _value: event_text}"
@@ -300,7 +300,7 @@ low_code:
 #
 # ─── Messages and links ─────────────────────────────────────────
 #
-# Since v0.11 every message carries %L, filled through `label=` with Event
+# Since v0.12 every message carries %L, filled through `label=` with Event
 # Text: the endpoint's SL1 name and a link to its page on the monitor, which
 # shows which location and resolver saw what. The label rides on the first
 # term of each formula, in the quoted form Monitor Health proved for a string

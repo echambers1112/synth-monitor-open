@@ -4,6 +4,52 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.29.0
+
+**PowerPack 0.12 is the new current PowerPack.** It arranges the monitor's Skylar One devices
+into a tree:
+- the monitor's root device holds Tests, SLOs and Endpoints containers, plus Workers on a
+  control plane;
+- under Tests, tests are arranged by Application, then by location.
+
+Like 0.10, it is built on Skylar One 12.3 and installs on 12.3 and 12.5. Version 0.11 was
+never released, and its changes ship in 0.12:
+- event messages carry a short link keyed by the test's number and fit Skylar One's
+  128-character label;
+- the applications collect the fields monitor v0.28.0 added.
+
+**Upgrade every monitor first, then install PowerPack 0.12 over the installed PowerPack.**
+Installing over it keeps every Dynamic Application, alignment and the collected history.
+Each existing test, SLO and endpoint device then moves once under its new parent and keeps
+its device id. Open events stay open, and Business Services keep their devices. Deleting
+the PowerPack and reinstalling it loses the history collected before the delete. On a
+control plane whose root device was made before 0.12, align *Synth Monitor: Workers* on
+the root by hand. The steps are in Chapter 4, *Moving to v0.12 from the flat tree*.
+
+What changed in the monitor:
+
+- **Applications** (schema 34). Each test belongs to at most one Application, which
+  Admins keep on the **Deployment** page. The upgrade gives each test an Application
+  named after its first group; review the list afterwards. A test with no Application
+  sits under *Undeclared* in Skylar One. A test's groups are unchanged.
+- **Name the monitor's location** on the Deployment page. Until you do, Skylar One calls
+  it *This monitor*.
+- **A test at more than one location** (schema 33). On a control plane, a test can run
+  from several locations, and each location's runs are kept and counted apart. An
+  all-in-one monitor is unchanged.
+- **Workers report their concurrency cap and build** for their Skylar One device. There
+  is no protocol change: a worker on the previous release keeps working.
+
+**The database migrates from schema 32 to 34** on the first start. Nothing is rescored,
+and no history is rewritten. On a copy of a 1.1 GB, 42-test database, the monitor was
+healthy about three seconds after starting. Back up `data/` first.
+
+**Rolling back** to v0.28.1 means choosing its tag (`SYNTH_VERSION=v0.28.1` in `.env`),
+**but only before PowerPack 0.12 is installed**. The older build doesn't send the fields
+the tree is built from, so under 0.12 every device below the root stops being discovered.
+
+**The image archive is for x86-64 hosts**, as in earlier releases.
+
 ## v0.28.1
 
 This release also carries v0.26.2, v0.27.0 and v0.28.0, which were not released on their

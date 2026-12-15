@@ -1,0 +1,175 @@
+# SL1 Dynamic Application: "Synth Monitor: Location Discovery" (Snippet Configuration)
+#
+# The readable source of truth for the location-level discovery Dynamic
+# Application in the Synthetic Monitor PowerPack (PowerPack v0.12, proven in
+# the lab on 12.3.1 and 12.5.5). Import the PowerPack rather than building it.
+# tests/unit/sl1-location-discovery-app.test.ts holds this file to the
+# payload, and tests/integration/sl1-replay.test.ts builds the tree from it.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# Changed for v0.12: the location devices it runs on now sit under an
+# Application, and it asks for its tests by the device's own identity instead
+# of its name. It was proven in the lab on 12.3.1 and 12.5.5, asking by name,
+# and never shipped in a PowerPack, so no field site carries it; the lab
+# build's GUID may be kept.
+#
+# The lab proved, on both versions: a test device it discovers under a
+# location device keeps the id and collected history it had directly under
+# the root; a location's only test moves to another location's device the
+# same way; a removed home is never vanished or purged; and a location device
+# stays available and raises nothing. A later lab test proved, on both
+# versions, that `${silo_comp_uid}` in a low-code request expands to the
+# component's own unique identifier (%U), and that the framework
+# percent-encodes only spaces in it.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# Each location device under an Application holds that Application's tests
+# run from that location (see sl1-discovery-app.yml for the whole tree):
+#
+#   Shop                    (Synthetic Monitor | Application)
+#     Ashburn / DMZ         (Synthetic Monitor | Location)
+#       Checkout            the test's existing device: its home location
+#     Ashburn / Internal    (Synthetic Monitor | Location)
+#       Checkout @ Ashburn / Internal
+#
+# A test's existing device stands for its home location, under its current
+# name and identity, so its history carries on. Each location added to the
+# test gets its own device, "<test> @ <location>", which collects and alerts
+# like any test device. When a test's home location is removed, the monitor
+# keeps returning the home's row, so its device stays discovered (and collects
+# nothing) rather than being vanished and purged.
+#
+# ─── Why it asks by identity ────────────────────────────────────
+#
+# One location sits under every Application that runs a test there, so the
+# device's name ("Ashburn / DMZ") cannot say which Application's tests it
+# holds. Its identity can: `location:<location key>@application:<id>`, which
+# Application Locations gave it. So the request carries `${silo_comp_uid}`,
+# never `${silo_comp_name}`, and a location device keeps the plain location
+# name. Nothing here relies on the parent's identity: SL1 leaves it empty on
+# a child of the root.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Location Discovery
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   GUID:                   the lab build's (never shipped)
+#   Align to:               every location device, by the Component tab of
+#                           "Synth Monitor: Application Locations", which
+#                           made it. The device inherits the root's
+#                           Basic/Snippet credential.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+#   Root Device Class:      Synthetic Monitor | Location
+#   Component Device Class: Synthetic Monitor | Test
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is a test, so no Class Identifier objects are
+# needed. The test devices it makes carry the apps that collect a test:
+#
+#   Component Tab App:      Synth Monitor: Steps
+#   Component Tab App:      Synth Monitor: Transactions
+#
+# They ask `?group=${silo_comp_name}`: on a test device that is the test's own
+# name, or "<test> @ <location>", and the monitor answers that test's results,
+# at that location only.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status?location=${silo_comp_uid}: the location device's own
+# identity, e.g. `location:ashburn/dmz@application:3`. The monitor answers
+# `tests[]` only: that Application's test rows at that location, in the same
+# shape as the root's `tests[]`, with the same keys. An identity it does not
+# know answers an empty list, never an error.
+#
+# Monitor Health stays on the root and reads every row there, so it is not
+# aligned here.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Test Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N): the test's name at its home location,
+# "<test> @ <location>" at a location added to it.
+
+low_code:
+  version: 2
+  steps:
+    - http:
+        uri: "/api/monitor/status?location=${silo_comp_uid}"
+        verify: false
+
+    - json
+
+    # One row per test at this location, indexed by its identity (see Object 2).
+    - jmespath:
+        value: "tests[].{_index: test_key || test_name, _value: test_name}"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Test ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity (%U): at the home location the test's SL1 key,
+# `test_key`, exactly what the root's Discovery gave the test's device in
+# PowerPacks v0.8 to v0.10, so the device keeps its id, history and open
+# events when it moves under its location device. At a location added to the
+# test, `<test key>@<location key>`, what those PowerPacks gave its flat
+# "<test> @ <location>" device: the location's key, not its name, so a
+# rename of either changes %N and nothing else. Moving a test to another
+# Application moves its device under that Application's location device,
+# with the same identity.
+#
+# NO GUID (%G), for the reason sl1-discovery-app.yml gives.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status?location=${silo_comp_uid}"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "tests[].{_index: test_key || test_name, _value: test_key || test_name}"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# GET /api/monitor/status?location=location:ashburn/internal@application:3:
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-12-13T15:05:57.246Z",
+#     "tests": [
+#       {
+#         "test_name": "Checkout @ Ashburn / Internal",
+#         "test_key": "Checkout@ashburn/internal",
+#         "monitor_state": "ok",
+#         "detail": "running_to_schedule",
+#         "last_run": "2026-12-13T15:00:03.000Z",
+#         "seconds_since_last_run": 354
+#       }
+#     ]
+#   }
+#
+# The objects return, for that poll:
+#
+#   Checkout@ashburn/internal  ->  Checkout @ Ashburn / Internal / Checkout@ashburn/internal
+#
+# A removed home's row is returned under its location as before, reading
+# `ok` with detail `location_removed`, so its device stays.

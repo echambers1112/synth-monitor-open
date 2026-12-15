@@ -1,0 +1,200 @@
+# SL1 Dynamic Application: "Synth Monitor: Application Locations" (Snippet Configuration)
+#
+# The readable source of truth for the discovery Dynamic Application that
+# makes the location level of the Skylar One tree, under each Application
+# (PowerPack v0.12, proven in the lab on 12.3.1 and 12.5.5). Import the PowerPack
+# rather than building it. tests/unit/sl1-locations-app.test.ts holds this
+# file to the payload, and tests/integration/sl1-replay.test.ts builds the
+# tree from it.
+#
+# ─── Status ─────────────────────────────────────────────────────
+#
+# This file was "Synth Monitor: Locations", a second root discovery app that
+# made one location device per location directly under the root. That app
+# was proven in the lab on 12.3.1 and 12.5.5 and never shipped in a
+# PowerPack, so no field site carries it. In v0.12 its job is done one level
+# lower, per Application, and it is built new, with a new GUID, so a lab root
+# that still carries the old app is not handed this one.
+#
+# What the lab proved for the location level still holds: a location device
+# made by its own discovery app carries only that app's Component tab, test
+# devices move under it with their ids and history, a renamed location keeps
+# collecting through its former name, and a location device stays available
+# and raises nothing.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# A location device is organisational: it holds the devices of one
+# Application's tests run from that location, and collects nothing itself.
+# Its only app lists its tests. One location level, named as the monitor names
+# a location (`geo` or `geo / network`), never geo then network. See
+# sl1-discovery-app.yml for the whole tree.
+#
+# One location appears once under each Application that runs a test there,
+# as a device of its own: its identity names the Application as well as the
+# location, so "Ashburn / DMZ" under Shop and "Ashburn / DMZ" under Loan
+# Origination are two devices, each holding only its own Application's tests.
+#
+# SL1 aligns apps to a discovered component only through the Component tab of
+# the app that discovered it, and that tab applies to every component the app
+# makes, whatever its class: there is no class-level alignment (lab proof on
+# 12.3.1 and 12.5.5). So location devices have a discovery app of their own.
+# A location device carrying Steps or Transactions would ask
+# `?group=<location name>`, collect a same-named group's results and raise its
+# failures a second time, as the lab showed.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Application Locations
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   GUID:                   new in PowerPack v0.12
+#   Align to:               every Application device, by the Component tab
+#                           of "Synth Monitor: Applications", which made it.
+#                           The device inherits the root's Basic/Snippet
+#                           credential.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Application
+#   Component Device Class: Synthetic Monitor | Location
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is a location, so no Class Identifier objects are
+# needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every location device it discovers is aligned one app, and only one:
+#
+#   Component Tab App:      Synth Monitor: Location Discovery
+#
+# Location Discovery (sl1-location-discovery-app.yml) asks
+# `?location=${silo_comp_uid}`: the location device's own identity, which the
+# monitor answers from Application-scoped location keys only, so no group or
+# test name can reach it.
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status?application=${silo_comp_uid}: the Application
+# device's own identity, `application:<id>` or `application:undeclared` (the
+# lab proved `${silo_comp_uid}` expands to a component device's own unique
+# identifier on 12.3.1 and 12.5.5). The monitor answers `locations[]` only,
+# one row per location where that Application's tests run.
+#
+# Not the device's name. With Preserve Hostname on (the default), SL1 keeps a
+# renamed Application's device under its old name, and an Admin may then give
+# that name to another Application. Asked by name, the old device would list
+# the other Application's locations, those location devices would have two
+# parents, and its own location devices would be listed by nobody and vanish
+# with their tests' history. The identity never changes, so it always names
+# the Application the device was made for. The identity holds only letters,
+# digits and `:`, all safe in a query string. An identity whose Application
+# was deleted answers an empty list, never an error. (The monitor still
+# answers a current name, a former name and "Undeclared" as before.)
+#
+# On an all-in-one monitor the answer is its one location, under the key
+# `_local` and the name an Admin sets on the Deployment page ("This monitor"
+# until then). On a control plane, a test whose home location is not known
+# yet (no location label and no default location, as just after a split)
+# sits under a `_local` row named "This monitor" until it is, so its device
+# is never left undiscovered. A location label must start with a letter or
+# digit, so no real location, not even one labelled `local`, has that key.
+#
+# Each object returns an empty list (`|| []`), never null.
+#
+# Discovery maps names and identities only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Location Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N): the location's display name ("Ashburn"
+# or "Ashburn / DMZ"), or the all-in-one's location name.
+
+low_code:
+  version: 2
+  steps:
+    # This Application's locations only.
+    - http:
+        uri: "/api/monitor/status?application=${silo_comp_uid}"
+        verify: false
+
+    - json
+
+    # One row per location, indexed by its identity (see Object 2).
+    - jmespath:
+        value: "locations[].{_index: location_key, _value: location_name} || `[]`"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Location ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity (%U): `location_key`,
+# `location:<location key>@application:<id or undeclared>`. Neither key
+# changes when the location or the Application is renamed, so SL1 renames the
+# device in place (with Preserve Hostname off). The all-in-one's one location
+# is `location:_local@application:<id>`, so an Admin naming it renames the
+# device and does not replace it. The prefix keeps the identity from ever
+# equalling a test's key under the same root.
+#
+# A location key holds only letters, digits, space, `. _ -` and the `/`, `@`
+# and `:` separators, all safe in a query string, which is what lets Location
+# Discovery send it back as its request.
+#
+# NO GUID (%G), for the reason sl1-discovery-app.yml gives.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status?application=${silo_comp_uid}"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "locations[].{_index: location_key, _value: location_key} || `[]`"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# GET /api/monitor/status?application=application:3 (Shop's device) on a
+# control plane:
+#
+#   {
+#     "container_id": "synth-monitor-01",
+#     "polled_at": "2026-12-13T15:05:57.246Z",
+#     "locations": [
+#       { "location_name": "Ashburn / DMZ", "location_key": "location:ashburn/dmz@application:3" },
+#       { "location_name": "Ashburn / Internal", "location_key": "location:ashburn/internal@application:3" }
+#     ]
+#   }
+#
+# and the objects return
+#
+#   location:ashburn/dmz@application:3       ->  Ashburn / DMZ / location:ashburn/dmz@application:3
+#   location:ashburn/internal@application:3  ->  Ashburn / Internal / location:ashburn/internal@application:3
+#
+# so SL1 creates two "Synthetic Monitor | Location" devices under Shop, and
+# each one's Location Discovery makes Shop's tests there under it.
+#
+# ─── Names ──────────────────────────────────────────────────────
+#
+# A location's display name becomes a device name. Location names refuse
+# `& # % +`, and a rename that would push an `@` device name past SL1's 128
+# characters is refused. Moving a test to another Application, or deleting
+# one, leaves an empty location device behind until the site's vanish and
+# purge timeouts remove it.

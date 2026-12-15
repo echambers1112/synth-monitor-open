@@ -1,0 +1,138 @@
+# SL1 Dynamic Application: "Synth Monitor: Worker Discovery" (Snippet Configuration)
+#
+# The readable source of truth for the discovery Dynamic Application that
+# makes one device per worker under the Workers container (PowerPack v0.12,
+# proven in the lab on 12.3.1 and 12.5.5). Import the PowerPack rather than
+# building it. tests/unit/sl1-worker-discovery-app.test.ts holds it to the
+# payload, and tests/integration/sl1-replay.test.ts builds the tree from it.
+#
+# ─── Why this exists ────────────────────────────────────────────
+#
+# On a control plane each worker gets a device under the Workers container,
+# flat, carrying its own health (sl1-worker-health-app.yml): when it was last
+# seen, its concurrency cap and its build version. A worker device is never
+# the parent of a test. Tests move between workers on their own, so a worker
+# parent would move devices constantly; a test's devices sit under its
+# Application and location instead. See sl1-discovery-app.yml for the whole
+# tree.
+#
+# ─── Application ────────────────────────────────────────────────
+#
+#   Name:                   Synth Monitor: Worker Discovery
+#   Type:                   Snippet Configuration [15]
+#   Execution Environment:  Low-code Tools v104 (carried by the PowerPack)
+#   Poll Frequency:         Every 15 Minutes
+#   Collector Affinity:     Root device collector
+#   Snippet:                the same Default Snippet as sl1-dynamic-app.yml,
+#                           Required - Stop Collection
+#   Component Mapping:      ON
+#   GUID:                   new in PowerPack v0.12
+#   Align to:               the Workers container, by the Component tab of
+#                           "Synth Monitor: Workers", which made it. The
+#                           device inherits the root's Basic/Snippet
+#                           credential.
+#
+# ─── Device classes ─────────────────────────────────────────────
+#
+# SL1's Device Class field holds at most 48 characters.
+#
+#   Root Device Class:      Synthetic Monitor | Container
+#   Component Device Class: Synthetic Monitor | Worker
+#
+# The component class is assigned through this app's own alignment: every
+# component it discovers is a worker, so no Class Identifier objects are
+# needed.
+#
+# ─── Component tab ──────────────────────────────────────────────
+#
+# Every worker device it discovers is aligned one app, and only one:
+#
+#   Component Tab App:      Synth Monitor: Worker Health
+#
+# ─── What it reads ──────────────────────────────────────────────
+#
+# GET /api/monitor/status, with no query string: `workers[]`, one row per
+# enrolled worker that is not revoked. A row carries the worker's id, its
+# location's display name, when it last synced and what it last reported
+# (a recorded judgment in the exemption matrix), and never the worker's own
+# name, its labels, its address or a credential name. An all-in-one monitor
+# sends no `workers[]`, and each object returns an empty list (`|| []`),
+# never null.
+#
+# Discovery maps names and identities only. It reads no other field.
+
+# ─── Collection Object 1: Device Name ───────────────────────────
+#
+#   Object Name:          Worker Name
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Device Name
+#
+# The component device's name (%N, `device_name`): `<location> worker <id>`,
+# from the worker's location and its id in the monitor ("Ashburn / DMZ worker
+# 7"), or `worker <id>` for a worker enrolled with no location. Never the
+# worker's own name.
+
+low_code:
+  version: 2
+  steps:
+    # No query string: the root's own answer lists the workers.
+    - http:
+        uri: "/api/monitor/status"
+        verify: false
+
+    - json
+
+    # One row per worker, indexed by its identity (see Object 2).
+    - jmespath:
+        value: "workers[].{_index: worker_key, _value: device_name} || `[]`"
+        index: true
+
+# ─── Collection Object 2: Unique Identifier ─────────────────────
+#
+#   Object Name:          Worker ID
+#   Class Type:           Config Character [10]
+#   Group:                1
+#   Component Identifier: Unique Identifier
+#
+# The component's identity (%U, `worker_key`): `worker:<id>`. Worker ids are
+# never reused, so renaming the worker's location changes %N only: SL1
+# renames the device in place when its Preserve Hostname is off, and the
+# device collects on either way, because Worker Health asks by this identity.
+# A revoked worker drops out of the list, and its device is handled as any
+# vanished component.
+#
+# NO GUID (%G), for the reason sl1-discovery-app.yml gives.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "workers[].{_index: worker_key, _value: worker_key} || `[]`"
+#         index: true
+
+# ─── The payload ────────────────────────────────────────────────
+#
+# A control plane's root answer (sl1-discovery-app.yml has the rest) carries:
+#
+#   "workers": [
+#     {
+#       "device_name": "Ashburn / DMZ worker 7",
+#       "worker_key": "worker:7",
+#       "location_name": "Ashburn / DMZ",
+#       "last_seen": "2026-12-13T15:05:41.000Z",
+#       "seconds_since_last_seen": 16,
+#       "reported_cap": 4,
+#       "reported_version": "abc1234"
+#     }
+#   ]
+#
+# and the objects return
+#
+#   worker:7  ->  Ashburn / DMZ worker 7 / worker:7
+#
+# so SL1 creates one "Synthetic Monitor | Worker" device under Workers.

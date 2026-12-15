@@ -1,7 +1,7 @@
 # SL1 Dynamic Application: "Synth Monitor: SLO" (Snippet Performance)
 #
 # The readable source of truth for the SLO Dynamic Application shipped in the
-# Synthetic Monitor PowerPack (v0.9; v0.11 adds Event Text and percentages). You do not need to build this by hand:
+# Synthetic Monitor PowerPack (v0.9; v0.12 adds Event Text and percentages). You do not need to build this by hand:
 # import the PowerPack (docs/manual/04-connecting-skylar-one.md). This file
 # exists so the definition can be reviewed and diffed, and rebuilt if needed.
 # tests/unit/sl1-slo-apps.test.ts holds it to the payload.
@@ -49,12 +49,11 @@
 #   Budget Left %             Performance Gauge [4]        1      budget_left_pct
 #   Coverage %                Performance Gauge [4]        1      coverage_pct
 #
-# v0.11 adds Event Text (the SLO's name and a link to its page on the
+# v0.12 adds Event Text (the SLO's name and a link to its page on the
 # monitor, which every message carries through %L) and the four figures in
-# percent, which the Synthetic SLOs dashboard reads. Whether the charts use a
-# presentation formula over the fraction objects or point at the % objects is
-# settled in the lab build (plan KTD6), because a repointed chart keeps the
-# fraction samples it already holds.
+# percent, which the Synthetic SLOs dashboard reads. The charts keep reading the
+# fraction objects through a presentation formula (`(o_x) * 100`, shown as
+# percent), so a chart keeps the fraction samples it already holds.
 #
 # The SLO's name is the index, not an object: on this device it is also the
 # device's own name. The device asks for its own SLO only, so every poll
@@ -192,7 +191,7 @@ low_code:
 #
 # ─── Messages and links ─────────────────────────────────────────
 #
-# Since v0.11 every message carries %L, filled through `label=` with Event
+# Since v0.12 every message carries %L, filled through `label=` with Event
 # Text: the SLO's name and a link to its page on the monitor,
 # `<name> - <base>/ui/slos/<id>`, at most 128 characters with the link never
 # cut. Up to v0.10 the payload had no such field and the messages pointed at
