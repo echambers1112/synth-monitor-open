@@ -33,11 +33,10 @@ The zip contains:
 - `tests/example/` — self-contained demo transactions (also baked into the image)
 - `tests/skylar-one/` — Login Page, Edge and Journey starters to point at your own Skylar One
 - `PODMAN-DEPLOY.md` — this file
-- `docs/manual/` — the system manual, with `docs/api.md` and the two SL1 Dynamic Application definitions (`docs/sl1-*.yml`) it links to
+- `docs/manual/` — the system manual, with its pictures, `docs/api.md` and the SL1 Dynamic Application definitions (`docs/sl1-*.yml`) it links to. The same manual's chapters 0–9, as the *Synthetic Monitor Administrator Guide* PDF, are published beside each release
 - `docs/reference/` — the detailed sign-in and CyberArk reference the manual links to
 - `docs/rollout/ad-auth-rollout.md` — the staged procedure for turning on directory sign-in, when you want it
-- `docs/rollout/ldap-directory-questionnaire.md` — what we need from your directory team before that
-- `docs/rollout/cyberark-rollout.md`, `cyberark-integration-notes.md` — turning on CyberArk credential retrieval, and what it assumes
+- `docs/rollout/cyberark-rollout.md` — turning on CyberArk credential retrieval
 - a delivery note for this release, when one was supplied with the build
 
 If anything is missing, ask for a fresh set — the tarball and the zip must come from the same build, or image tags may not line up.
@@ -336,6 +335,19 @@ podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml down
 If you ever started `debug` or `shell` by name, `down` leaves them running; stop them by
 name too.
 
+**`down` and every recreate delete the containers' logs.** Each container's log is capped
+at 10 MB per file (five files where conmon is 2.2.0 or newer; with an older conmon a single
+file, emptied when it is full) and lives only as long as the container; a `restart` or a
+reboot keeps it. Save it first when you need it, for example before an upgrade:
+
+```bash
+mkdir -p logs
+podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml logs --no-color --timestamps monitor nginx > "logs/before-$(date -u +%Y%m%dT%H%M%SZ).log"
+```
+
+To keep logs across a recreate instead, send them to the system journal; see
+[Logs in the operating manual](docs/manual/06-operating.md#where-logs-live-and-how-long-they-are-kept).
+
 Update to a newer build: follow *Upgrading from an earlier bundle* below. Your `.env`, `./data` volume (DB + screenshots), and `./tests` are untouched by an image update — the SQLite schema migrates itself automatically on first startup of the new version.
 
 **Schema migration is one-way, but rollback tolerance depends on the migration.** A newer image upgrades the database in place. Whether an older image can still read it depends on what the upgrade did:
@@ -394,8 +406,11 @@ podman tag "$(podman inspect --format '{{.Image}}' "$NGX")" scilo-synth-monitor-
 sha256sum -c SHA256SUMS.txt
 gunzip -c scilo-synth-monitor-images.tar.gz | podman load
 
-# 2. Recreate the containers from the new images. The new
-#    docker-compose.prebuilt.yml names them by version.
+# 2. Save the logs, which the recreate deletes, then recreate the containers
+#    from the new images. The new docker-compose.prebuilt.yml names them by
+#    version.
+mkdir -p logs
+podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml logs --no-color --timestamps monitor nginx > "logs/before-$(date -u +%Y%m%dT%H%M%SZ).log"
 podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx
 
 # 3. Confirm what is actually running
@@ -429,6 +444,8 @@ so going back is pinning the earlier tag in `.env` and recreating:
 
 ```bash
 echo 'SYNTH_VERSION=<previous version>' >> .env
+mkdir -p logs
+podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml logs --no-color --timestamps monitor nginx > "logs/before-$(date -u +%Y%m%dT%H%M%SZ).log"
 podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --force-recreate monitor nginx
 curl -k https://localhost/api/health    # version must read the previous version
 ```

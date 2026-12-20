@@ -166,7 +166,8 @@ errors list and the trace.
 Only **declared** values are redacted. A token the test gets while it runs, from a login
 call, an OAuth token request or a value chained from one response into the next, is
 stored as is wherever it appears. Error text is visible to every signed-in user and to
-SL1, which reads results without signing in. So:
+Skylar One, which reads results with an API token, and to anyone at all on a monitor that
+does not require one. So:
 
 - send runtime tokens in a header, never in a query string, so they cannot appear in an
   error URL;

@@ -20,7 +20,8 @@
 # Run again, it replaces indexes an earlier copy of this script made whole.
 #
 # Do not run it while the nightly cleanup is in progress (from 02:00 in the
-# container's time zone): it will wait for it, and give up after 30 seconds.
+# container's time zone, and up to an hour or more on a large monitor, until
+# the log says "Cleanup: deleted"): it will wait for it, and give up after 30 seconds.
 #
 #   ./synth-db-tune.sh                       # finds the monitor container
 #   ./synth-db-tune.sh --container <name> --runtime podman
@@ -43,9 +44,14 @@ fi
 [ -z "$CONTAINER" ] && { echo "monitor container not found; give --container <name>" >&2; exit 1; }
 echo "runtime: $RUNTIME   container: $CONTAINER"
 
+# A monitor that requires API tokens refuses the timing call without one; give
+# it in SYNTH_API_TOKEN (passed by name, never on a command line).
 TIME_JS='
+const token = process.env.SYNTH_API_TOKEN;
+const headers = token ? { authorization: "Bearer " + token } : {};
 const t = []; for (let i = 0; i < 3; i++) { const t0 = performance.now();
-  const r = await fetch("http://127.0.0.1:" + (process.env.PORT || 8000) + "/api/monitor/status"); await r.arrayBuffer();
+  const r = await fetch("http://127.0.0.1:" + (process.env.PORT || 8000) + "/api/monitor/status", { headers }); await r.arrayBuffer();
+  if (r.status === 401) { console.log("not timed: this monitor requires API tokens; give one as SYNTH_API_TOKEN"); process.exit(0); }
   t.push(Math.round(performance.now() - t0)); }
 console.log(t.join(" ms, ") + " ms");'
 TUNE_JS='
@@ -72,6 +78,6 @@ try {
   process.exitCode = 1;
 } finally { db.close(); }'
 
-echo -n "/api/monitor/status before: "; $RUNTIME exec "$CONTAINER" node --input-type=module -e "$TIME_JS" || exit 1
+echo -n "/api/monitor/status before: "; $RUNTIME exec -e SYNTH_API_TOKEN "$CONTAINER" node --input-type=module -e "$TIME_JS" || exit 1
 $RUNTIME exec "$CONTAINER" node --input-type=module -e "$TUNE_JS" || exit 1
-echo -n "/api/monitor/status after:  "; $RUNTIME exec "$CONTAINER" node --input-type=module -e "$TIME_JS"
+echo -n "/api/monitor/status after:  "; $RUNTIME exec -e SYNTH_API_TOKEN "$CONTAINER" node --input-type=module -e "$TIME_JS"

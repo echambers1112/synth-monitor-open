@@ -21,6 +21,8 @@
 #
 # Each object requests a PATH (`uri:`). Host and port come from the aligned
 # Basic/Snippet credential, so one Dynamic Application serves every monitor.
+# Its password is the monitor's API token, with any username that is not
+# blank: Skylar One sends no credentials when the username is blank.
 # The group is the device's own name, `${silo_comp_name}`: the monitor matches
 # it leniently, so a device named "Skylar One Journey" collects group
 # `skylar-one-journey`. Name each virtual device after its group.
@@ -162,5 +164,5 @@ low_code:
 # carries -- including a whole-run row that reads 1 because the run now fails
 # inside a named step while its text still names a cause.
 #
-# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
-# evaluate alerts.
+# Alerts are evaluated on SCHEDULED polls only. Run Now is a simulation: it
+# shows what would be collected, but stores nothing and evaluates no alert.

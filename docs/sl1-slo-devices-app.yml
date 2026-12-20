@@ -60,7 +60,7 @@
 # ─── What it reads ──────────────────────────────────────────────
 #
 # GET /api/slos/latest with no query string, which lists every SLO the monitor
-# holds. It is auth-exempt and carries names and figures only: never an owner,
+# holds. It answers without a session and carries names and figures only: never an owner,
 # a description or a key transaction's name. It writes nothing.
 #
 # Discovery maps names only. It reads no other field.

@@ -14,7 +14,7 @@ procedure for turning LDAP on is [`ad-auth-rollout.md`](../rollout/ad-auth-rollo
 
 **Setting both refuses to start.** One deployment has one front door; the startup message names both variables and asks you to remove whichever does not apply. Swapping one source for another is fine, but user records are keyed to their identity source, so users re-provisioned through another source return as Viewers (see [How OIDC sign-in works](#how-oidc-sign-in-works)). Under a directory or OpenID Connect, built-in **Admins** keep working as break-glass access — see [Break-glass Admins under a directory](#break-glass-admins-under-a-directory).
 
-`/ui/*`, `/api/tests/*` and `/api/users/*` require a signed-in session; the SL1 endpoints, the health check, the sign-in pages and their stylesheet stay reachable without one.
+`/ui/*`, `/api/users/*` and every change require a signed-in session. The routes Skylar One polls answer a session or a deployment API token, and the API's other reads answer a session or a *Read* token ([API tokens](#api-tokens)). The health check, the sign-in pages and their stylesheet stay reachable without either.
 
 Upgrading from a release that ran without sign-in is covered in [System Manual › 6. Operating › Upgrading to built-in accounts](../manual/06-operating.md#upgrading-to-built-in-accounts).
 
@@ -22,7 +22,7 @@ Turning LDAP on for the first time in a customer environment is a staged exercis
 
 The identity source only ever *proves who someone is*. It never decides what they may do — see [Roles](#roles) below.
 
-**Sign-in does not touch the SL1 contract.** `GET /api/results/latest`, `GET /api/runs/:id/screenshot` and `GET /api/monitor/status` stay reachable without a session, so no Dynamic App change is needed. The results route's whole-run row names a failed run's likely cause, its fixed detail code and the host it concerns, so that host is readable without a session; never a path, query, port, IP address or page text ([System Manual › 7. Security › What is exposed, and to whom](../manual/07-security.md#what-is-exposed-and-to-whom)). `/api/health` stays open too — it is the container's `HEALTHCHECK`, and gating it would make Docker restart a healthy container. The only other unauthenticated paths are sign-in plumbing: `/login`, `/logout`, `/setup`, under a directory or OpenID Connect `/login/local` (break-glass), and under OpenID Connect `/login/oidc` and `/login/oidc/callback` — each exists to create the session and so cannot require one. The failure **trace** download (`GET /api/runs/:id/trace`) is deliberately *not* among them: a trace holds what the test typed and what the target returned, unredacted, so it needs an Operator session; a Viewer sees the control disabled, with a note saying who can download it. After rolling back to a pre-trace image, delete `data/traces/` by hand: an older build neither serves nor cleans it. Restricting the machine-consumed paths by source address is a separate, network-layer control in `nginx/nginx.conf`; note that the `debug` compose service serves port 8000 directly and bypasses nginx entirely, so it is not a protected posture — it binds to `127.0.0.1` unless `DEBUG_BIND_ADDRESS` widens it.
+**Sign-in does not touch the SL1 contract.** Skylar One never signs in as a person. The five routes it polls — `GET /api/results/latest`, `GET /api/monitor/status`, `GET /api/slos/latest`, `GET /api/endpoints/latest` and `GET /api/runs/:id/screenshot` — answer a session or a deployment API token, so changing the identity source never changes what Skylar One needs. A monitor installed new requires a token on them; one upgraded from a release before API tokens answers them without one until an Admin turns on **Require API tokens** ([API tokens](#api-tokens)). The results route's whole-run row names a failed run's likely cause, its fixed detail code and the host it concerns, so that host is readable by whoever can read the route; never a path, query, port, IP address or page text ([System Manual › 7. Security › What is exposed, and to whom](../manual/07-security.md#what-is-exposed-and-to-whom)). `/api/health` stays open — it is the container's `HEALTHCHECK`, and gating it would make Docker restart a healthy container. The only other paths that need neither a session nor a token are sign-in plumbing: `/login`, `/logout`, `/setup`, under a directory or OpenID Connect `/login/local` (break-glass), and under OpenID Connect `/login/oidc` and `/login/oidc/callback` — each exists to create the session and so cannot require one. The failure **trace** download (`GET /api/runs/:id/trace`) is deliberately *not* among them, and no token reaches it: a trace holds what the test typed and what the target returned, unredacted, so it needs an Operator session; a Viewer sees the control disabled, with a note saying who can download it. After rolling back to a pre-trace image, delete `data/traces/` by hand: an older build neither serves nor cleans it. Restricting the machine-consumed paths by source address is a separate, network-layer control in `nginx/nginx.conf`; note that the `debug` compose service serves port 8000 directly and bypasses nginx entirely, so it is not a protected posture — it binds to `127.0.0.1` unless `DEBUG_BIND_ADDRESS` widens it.
 
 ### Built-in accounts
 
@@ -403,7 +403,7 @@ Three tiers, ordered Viewer < Operator < Admin. A built-in account gets the role
 |---|---|
 | **Viewer** | Read everything — dashboard, test detail, run history, screenshots — except failure traces, which they see listed but cannot download |
 | **Operator** | Everything a Viewer can, plus *operational* actions on existing tests (toggling `ignore_https_errors`, triggering a run, setting a test's documentation link) and downloading failure traces |
-| **Admin** | Everything an Operator can, plus *definitional* changes — schedules, registering and uploading tests, and managing users and roles |
+| **Admin** | Everything an Operator can, plus *definitional* changes — schedules, registering and uploading tests, and managing users and roles — and building and downloading a support bundle |
 
 The line between Operator and Admin is **operational vs. definitional**. Acting on a test as it is defined is operational and belongs to Operator; changing what a test *is*, or changing who may do what, is definitional and belongs to Admin.
 
@@ -496,3 +496,79 @@ await fetch(`/api/users/${encodeURIComponent(adGuid)}/role`, {
 ```
 
 `last_sign_in_at` is worth watching. Directory records persist after a user loses directory access, so the list accumulates people who can no longer sign in and shows no other outward sign of it.
+
+### Support bundle API
+
+The Deployment page's *Support bundle* section is built on these routes, all Admin. None is exempt from sign-in: a caller with no session is refused, and an Operator or Viewer gets a 403. What a bundle holds is in the [Support scripts reference](support-scripts.md#the-support-bundle).
+
+| Route | Tier | Purpose |
+|---|---|---|
+| `POST /api/support-bundles` | Admin | Start a build. Body `{}`, or `{"hideNames": true, "maskHosts": true}`. Answers `202` with the job's `id`, or `409` while another build is running. Three starts per Admin per hour. Recorded in the account history |
+| `GET /api/support-bundles/:id` | Admin | The build's state (`building`, `ready`, `failed` or `expired`), its progress, a failed build's message, and when a ready archive expires. Reads only |
+| `POST /api/support-bundles/:id/download` | Admin | The archive, as an attachment. Body `{}`. A `POST`, not a `GET`, because every download is recorded in the account history. Twenty downloads per Admin per hour |
+
+Both `POST` routes accept only `Content-Type: application/json` with a JSON object body, as the account actions do.
+
+### API tokens
+
+A deployment API token lets a machine read the monitor's API without a session: Skylar One's collectors, a dashboard, or a script. Tokens belong to the deployment, not to a person, so a token keeps working when the Admin who made it is disabled, demoted or deleted. **A token is not a user.** It never sets a signed-in user, so every route that checks a tier refuses it, and it can never make a change.
+
+**Managing tokens.** An Admin creates and revokes tokens in the **API tokens** section of the **Deployment** page (`/ui/posture`); Operators and Viewers do not see it. Each token has:
+
+- a **name**, 1 to 80 characters, unique among the tokens not revoked (ignoring case), saying who or what uses it;
+- a **reach**, *Skylar One polling* or *Read* (below);
+- an **expiry**: never, 90 days, a year, or a chosen date, which means the end of that day in UTC.
+
+The token is shown **once**, in the response that creates it, and is never logged. The monitor stores only a SHA-256 hash of its secret. A lost token cannot be shown again: revoke it and create another. Revoking takes effect on the token's next call and cannot be undone. Creating a token, revoking one, and turning the requirement on or off are recorded in the account history as *API token created*, *API token revoked*, *API tokens required* and *API tokens no longer required*, with the Admin who did it. The routes are in [`docs/api.md`](../api.md#api-tokens--admin).
+
+**The format** is `smk_<id>_<secret>`: a row id and 43 characters of a 256-bit random secret. The fixed prefix lets secret scanners and the support bundle recognise one; the bundle removes any value of that shape from every file. Ids are never reused.
+
+**Sending one.** Either way works on every route a token reaches:
+
+- `Authorization: Bearer smk_…`
+- HTTP Basic, with the token as the **password**. The username is ignored, but must not be empty for Skylar One: its HTTP step sends Basic only when both the username and the password are set. This is how Skylar One sends it, from the Basic/Snippet credential aligned to the monitor's devices ([System Manual › 4](../manual/04-connecting-skylar-one.md#step-2-point-a-credential-at-the-monitor)).
+
+Only a value starting `smk_` counts as a token. Any other Bearer value or Basic password counts as no token at all, so a credential holding an old password behaves as one holding nothing. A token is read only on `/api/*`: on a page it is ignored, and the request is treated as not signed in. A request with a valid session is the session's, and any token it carries is not read.
+
+**Reaches.**
+
+| Reach | Routes (`GET` and `HEAD` only) |
+|---|---|
+| **Skylar One polling** | `/api/results/latest`, `/api/monitor/status`, `/api/slos/latest`, `/api/endpoints/latest`, `/api/runs/:runId/screenshot` |
+| **Read** | Those five, and every other API read a Viewer can make: `/api/runs/latest`, `/api/tests`, `/api/tests/:name`, `/api/tests/:name/status`, `/api/tests/:name/runs`, `/api/tests/:name/runs/:runId/steps`, `/api/tests/:name/export.csv`, `/api/logs`, `/api/slos/report.csv` |
+
+No reach includes failure traces, which can hold captured credentials, any page under `/ui`, or any Operator or Admin route. Give each consumer its own token, with the narrower reach where it will do.
+
+**Requiring tokens.** The **Require API tokens** setting on the Deployment page decides who the five polling routes answer:
+
+- **Off:** they answer anyone who can reach the monitor, as releases before API tokens did. Each call answered without a token is counted. A call that does present a token is still checked, and refused if the token fails, so a wrong token in Skylar One shows up before the switch is turned on.
+- **On:** they answer only a signed-in session or a token whose reach includes them.
+
+A monitor whose database is first created on a release with API tokens starts with the setting **on**. A monitor upgraded from an earlier release starts with it **off**, and nothing changes for Skylar One until an Admin turns it on. The Deployment page's *Skylar One API* row warns while it is off, and `/api/monitor/status` reports it as `api_tokens_required`. The confirmation for turning it on states how many calls were answered without a token since the instance started. While the monitor is in setup, the polling routes follow the setting in the same way. The other `/api/*` routes need a session or a token whatever the setting. The order to move a monitor across without a gap in collection is in [System Manual › 4 › Moving an existing monitor to API tokens](../manual/04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens).
+
+**Refusals.** A refused call answers JSON with a stable `reason`:
+
+| Status | `reason` | When |
+|---|---|---|
+| `401` | `no_token` | A polling route, tokens are required, and there is neither a session nor a token |
+| `401` | `unknown_token` | A value starting `smk_` that matches no token: malformed, a wrong secret, or an id with no row |
+| `401` | `revoked` | The token's secret matched, and it has been revoked |
+| `401` | `expired` | The token's secret matched, and its expiry has passed |
+| `403` | `outside_reach` | A valid token, on a route or method its reach does not include |
+
+```json
+{ "error": "An API token is required", "reason": "no_token" }
+```
+
+*Revoked* and *expired* are given only when the secret matched, so a refusal never confirms that a guessed id exists. No refusal sends `WWW-Authenticate`, so a browser never prompts for, stores or resends a password. A call with no token to any other `/api/*` route gets the session gate's answer, unchanged: `401 {"error": "Authentication required"}`, or `401 {"error": "Setup required", "next": "/setup"}` while the monitor is in setup.
+
+**Rate limits.** A call with a valid token is counted in that token's own bucket, so a collector polling many devices from one address and a script at the same address never spend each other's limit. The polling routes allow 600 calls a minute and the other routes 100. A call with no valid token, including a revoked, expired or forged one, is counted against its source address.
+
+**What the Deployment page shows**, to Admins:
+
+- The tokens: name, reach, who created each and when, expiry, state, and **last used**.
+- *Refused calls*: grouped by reason and source address, with a count and the last time. A token is named only when its secret matched (revoked, expired, outside its reach); a call presenting an unknown token is shown by its source alone.
+- While tokens are not required, the count of calls answered without a token, with the last one's time and address.
+- An *API token expiry* row when an active token expires within 14 days.
+
+**Last use, refusals and the tokenless count are kept in memory**, and start again when the monitor restarts; the page says since when. A poll is a `GET`, and recording each one in the database would make a read write. Workers serve none of these routes, so on a control plane the control plane's page holds them all.

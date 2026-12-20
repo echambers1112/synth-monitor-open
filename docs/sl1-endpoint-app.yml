@@ -155,7 +155,8 @@ low_code:
 # worst, and Minutes Since Check from the location checked longest ago.
 #
 # A resolved address, a CNAME, a test name, a location, a worker and a
-# resolver are NEVER sent; the route is auth-exempt and carries the endpoint's
+# resolver are NEVER sent; the route answers without a session (to a
+# polling API token, or to anyone while tokens are not required) and carries the endpoint's
 # name and these figures only.
 #
 # Labels and legends (SL1 12.5): a Label shares a group with the object it
@@ -335,8 +336,8 @@ low_code:
 # A higher expiry band auto-clears the lower ones, so an endpoint carries one
 # expiry event at a time as its certificate ages.
 #
-# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
-# evaluate alerts.
+# Alerts are evaluated on SCHEDULED polls only. Run Now is a simulation: it
+# shows what would be collected, but stores nothing and evaluates no alert.
 #
 # A test that fails on the same host raises its own event on its test device.
 # The two answer different questions (this transaction failed; this

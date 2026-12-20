@@ -38,6 +38,7 @@ flowchart LR
 - [ ] `SYNTH_PUBLIC_URL` is set, so events carry a link to the failure.
 - [ ] The SL1 Data Collector that will poll the monitor can reach it on **TCP 443**.
       From the collector: `curl -k https://<monitor>/api/health`.
+- [ ] You are an Admin on the monitor, to create the API token Skylar One sends.
 - [ ] You have SL1 12.3 or later, and an account that can install PowerPacks and create
       devices, credentials and services. On 12.3 the card is not shown; see
       [Known limitations](#known-limitations).
@@ -130,20 +131,48 @@ PowerPack updates the items it carries.
 
 ## Step 2: Point a credential at the monitor
 
-The Dynamic Applications contain only the *path* they request. The host and port come from
-the credential, so one PowerPack serves any monitor.
+The Dynamic Applications contain only the *path* they request. The host, the port and the
+monitor's API token come from the credential, so one PowerPack serves any monitor.
 
-1. **Manage › Credentials**, and create a **Basic/Snippet** credential. The PowerPack does
-   not carry one.
-2. Set:
+1. **Create an API token on the monitor.** Sign in as an Admin, open the **Deployment**
+   page, and under **API tokens** fill in:
+   - **Name:** who uses it, for example `Skylar One production`. Give each Skylar One
+     that polls this monitor its own token, so you can see and revoke each one apart.
+   - **Reaches:** **Skylar One polling**. That is the five routes the PowerPack reads, and
+     nothing else.
+   - **Expires:** never, in 90 days, in a year, or on a date. When a token expires,
+     Skylar One's polls are refused from then on, so choose an expiry only if someone will
+     replace the token before it. The Deployment page warns 14 days ahead.
+
+   Press **Create token** and copy the token. It starts `smk_`. **It is shown only this
+   once**: the monitor keeps only a hash of it. If you lose it, revoke it and create another.
+2. In Skylar One, **Manage › Credentials**, and create a **Basic/Snippet** credential. The
+   PowerPack does not carry one.
+3. Set:
    - **Name:** `Synth Monitor - <monitor name>`, for example `Synth Monitor - dc-east-01`
    - **Hostname/IP:** the monitor's address **as the collector reaches it**
    - **Port:** `443`
-   - **Username / Password:** leave blank. The SL1 endpoints need no sign-in.
-3. Save.
+   - **Username:** any text, for example `skylar`. **Do not leave it blank.** Skylar One
+     sends the username and password only when both are set. With the username blank it
+     sends no credential at all, and a monitor that requires API tokens refuses every poll.
+     The monitor ignores the username.
+   - **Password:** the token.
+4. Save.
 
 The collector accepts the monitor's self-signed certificate (`verify: false` in the
 Dynamic Applications), so there is nothing to import on SL1.
+
+**A monitor installed new requires API tokens from the start**, so a credential without
+a token collects nothing. A monitor upgraded from a release before API tokens does not
+require them until an Admin turns that on: see
+[Moving an existing monitor to API tokens](#moving-an-existing-monitor-to-api-tokens).
+
+**A refused poll raises no event in Skylar One.** When the monitor refuses a poll,
+Skylar One makes one request for that collection, does not retry, and raises no event:
+collection just stops. This was checked on Skylar One 12.3 and 12.5.5 over two polling
+cycles. Monitor Health is refused too, so it cannot report the problem either. Look at the
+monitor's **Deployment** page instead: under **API tokens**, *Refused calls* lists each
+refused call with its reason and the address it came from.
 
 ## Step 3: Discover the monitor
 
@@ -166,8 +195,12 @@ Monitor*, carrying two Dynamic Applications:
   aligned. With PowerPacks v0.8 to v0.10 the test devices sit directly under the root.
 
 Discovery runs every 15 minutes, and each level of the tree appears one cycle after the
-level above it. To see the devices straight away, press **Run Now** on *Synth Monitor:
-Discovery* on the root device, then on the discovery application of each new level.
+level above it, so the whole tree takes up to four cycles, about an hour. **Run Now** does
+not make it faster: SL1 runs it in simulation mode, which shows what the application would
+do, and any error it meets, but creates no device and stores nothing. Only the scheduled
+run acts. Run Now is still the way to check a level as it appears: its output on *Synth
+Monitor: Discovery* lists the containers, and on each new level's discovery application the
+devices that level will make.
 
 **If the card is not offered**, make the root device by hand. The card does only two
 things, and these are they:
@@ -401,9 +434,10 @@ and every existing Dynamic Application collect and alert exactly as before.
    its **Collections** tab and, if *SLO Discovery* is not there, align it with the same
    credential.
 3. **Create an SLO** on the monitor (**SLOs › New SLO**, Admin), if none exists.
-4. Press **Run Now** on *Synth Monitor: SLO Discovery* on the root device, then on *Synth
-   Monitor: SLO Devices* on the SLOs container it makes, or wait up to two cycles of 15
-   minutes.
+4. Wait up to two discovery cycles of 15 minutes: *Synth Monitor: SLO Discovery* on the
+   root device makes the SLOs container, and *Synth Monitor: SLO Devices* on it makes the
+   SLO devices on the next cycle. **Run Now** on either shows what it would make, but is a
+   simulation and creates nothing.
 
 Discovery creates **one component device per SLO**, under the SLOs container (directly
 under the root with v0.9 and v0.10), of class *Synthetic Monitor | SLO*, named **exactly the SLO's name**, with
@@ -421,7 +455,8 @@ device's name every five minutes and collects:
 
 A figure the monitor cannot measure yet has no sample that poll, rather than a zero.
 The owner, the description, the objectives and the key transactions' names are never sent:
-the monitor serves SLO figures without sign-in, so it sends names and figures only.
+the SLO feed answers a polling token, and anyone at all while the monitor does not
+require API tokens, so it sends names and figures only.
 
 **The SLO events:**
 
@@ -480,9 +515,10 @@ Application collect and alert exactly as before.
    **Synth Monitor: Endpoint Discovery** with the others. On a root device made earlier, or
    made by hand on 12.3, open its **Collections** tab and, if *Endpoint Discovery* is not
    there, align it with the same credential.
-3. Press **Run Now** on *Synth Monitor: Endpoint Discovery* on the root device, then on
-   *Synth Monitor: Endpoint Devices* on the Endpoints container it makes, or wait up to
-   two cycles of 15 minutes. A monitor with no endpoint yet lists none: the first appears once a
+3. Wait up to two discovery cycles of 15 minutes: *Synth Monitor: Endpoint Discovery* on
+   the root device makes the Endpoints container, and *Synth Monitor: Endpoint Devices* on
+   it makes the endpoint devices on the next cycle. **Run Now** on either shows what it
+   would make, but is a simulation and creates nothing. A monitor with no endpoint yet lists none: the first appears once a
    scheduled run or Run now of a test reaches an `https` host, or an Admin adds one.
 
 Discovery creates **one component device per endpoint**, under the Endpoints container
@@ -505,8 +541,9 @@ own endpoint by the device's name every five minutes and collects:
 | **Ignores HTTPS Errors** | Gauge | `1` when one of those tests ignores HTTPS errors there |
 | **Certificate State**, **Certificate Detail**, **Expiring Certificate**, **Issuer**, **Fingerprint**, **DNS State** | Labels | The states are in the [reference](../reference/endpoint-checks.md#certificate-states). *Certificate Detail* says why a handshake failed, `none` otherwise |
 
-No resolved address, CNAME, test name, location or resolver is sent: the monitor serves
-endpoints without sign-in, as it does test results and SLOs.
+No resolved address, CNAME, test name, location or resolver is sent: the endpoint feed
+answers a polling token, and anyone at all while the monitor does not require API tokens,
+as the test results and SLO feeds do.
 
 **The endpoint events:**
 
@@ -567,7 +604,8 @@ device back if it has not been purged.
 
 Monitors in different places can feed one SL1:
 
-- **One credential per monitor**, each pointing at its own monitor.
+- **One credential per monitor**, each pointing at its own monitor and carrying that
+  monitor's own API token.
 - **With discovery, one root device per monitor.** Each test device sits under its own
   monitor's root, so two monitors can each have a test of the same name.
 - **Connecting by group, group names unique across monitors.** A device's name selects its group, so two
@@ -673,7 +711,7 @@ name follows the rules for location names: at most 64 characters, none of `&`, `
 Preserve Hostname off, and they keep collecting.
 
 **On a control plane** each location is named on the Deployment page's location list
-([Chapter 6](06-operating.md#locations)). A test sits under its home location, and each
+([Scaling out](scaling.md#locations)). A test sits under its home location, and each
 location added to it puts its `<test> @ <location>` device under that location
 ([A test at more than one location](#a-test-at-more-than-one-location)). A test whose home
 location is not known yet (no location label and no default location, as just after a
@@ -772,8 +810,10 @@ the same way. The lab proved, on 12.3.1 and 12.5.5:
 4. **On a control plane, align Synth Monitor: Workers** on the root, once, with the root's
    credential. The card aligns it on a root it makes; a root made before v0.12 needs it by
    hand. On an all-in-one monitor it makes nothing.
-5. **Wait, or press Run Now** on each root discovery application. The containers appear on
-   the first cycle and each level below on the next.
+5. **Wait for the scheduled discovery.** The containers appear on the first cycle and each
+   level below on the next, so the tree is complete after up to four cycles of 15 minutes.
+   **Run Now** shows what a level would make, and any error, but is a simulation: it moves
+   and creates nothing.
 
 A test device keeps the *Steps* and *Transactions* it was aligned, and keeps its name, so
 services that select it by name still find it.
@@ -782,7 +822,7 @@ services that select it by name still find it.
 
 On a control plane with workers, an Admin can run one test from several locations, for
 example from inside your network and from outside it
-([Chapter 6](06-operating.md#is-it-the-application-or-our-network-path)). Skylar One then
+([Scaling out](scaling.md#is-it-the-application-or-our-network-path)). Skylar One then
 has a device per location, so a failure at one location raises its event on that
 location's device, and the event says where else the test passes. A test at one location,
 and every test on an all-in-one monitor, is unchanged.
@@ -910,6 +950,36 @@ A monitor already connected by group moves to discovery without a gap in collect
    stale test is reported by both the tester and the root device. If a Business Service
    selects the old devices, point it at the new ones first.
 
+## Moving an existing monitor to API tokens
+
+A monitor upgraded from a release before API tokens still answers Skylar One's polls
+without a token, as it always did. Its Deployment page reads *Skylar One API: open* until
+an Admin requires tokens. Move in this order, and collection never stops:
+
+1. **Create a token.** On the monitor's Deployment page, create a **Skylar One polling**
+   token, as in [Step 2](#step-2-point-a-credential-at-the-monitor), and copy it.
+2. **Put it in the credential.** In Skylar One, edit the credential aligned to the
+   monitor's devices: set **Username** to any text (not blank) and **Password** to the
+   token. Every device using that credential sends the token from its next poll. If the
+   monitor's devices use more than one credential, edit each of them, and if more than one
+   Skylar One polls this monitor, give each its own token.
+3. **Check that it arrives.** Wait for a polling cycle, five minutes for the Steps
+   application and fifteen for discovery. On the Deployment page, under **API tokens**, the
+   token's *Last used* shows a time, and the count of calls answered without a token stops
+   growing. If the count keeps growing, something still polls without a token; the
+   *Skylar One API* row names the address the last one came from. A credential with a blank
+   username is the usual cause.
+4. **Require API tokens.** Press **Require API tokens** on the Deployment page. The
+   confirmation says how many calls were answered without a token since the monitor
+   started, and whatever made them is refused from its next call. The change is recorded
+   in the account history.
+5. **Check the refusals.** After the next polling cycle, *Refused calls* should hold
+   nothing from your collectors. Skylar One raises no event for a refused poll, so this
+   list, not Skylar One's events, is where a missed credential shows.
+
+To undo it, press **Stop requiring API tokens**. The five routes then answer anyone who can
+reach the monitor again.
+
 ## Renaming a test
 
 An Admin renames a test from its page (**Rename**, in its header) or with
@@ -953,16 +1023,22 @@ in the last day. Rename the device first, or choose another name.
 
 ## Troubleshooting
 
+On a monitor that requires API tokens, the `curl` checks below need the token too, sent as
+Skylar One sends it: add `-u skylar:<token>`. Only `/api/health` answers without one.
+
 | Symptom | Likely cause | Check |
 |---|---|---|
+| Collection stopped, and Skylar One raised **no event** | The monitor refuses the polls: the credential carries no token, or its token was revoked or has expired. A refused poll raises no event | The monitor's **Deployment** page, under **API tokens**: *Refused calls* shows the reason and the address. *No token* from a collector means the credential sends nothing: set its username. *Token not recognised* means the password is not the token as shown: create another |
+| A token is in the credential, but the Deployment page still counts calls **answered without a token** | The credential's **Username** is blank, so Skylar One sends no credential | Set the username to any text ([Step 2](#step-2-point-a-credential-at-the-monitor)) |
+| *Refused calls* reads *Outside the token's reach* | A **Skylar One polling** token is used for a route Skylar One does not poll, such as a script reading run history | Give that caller its own **Read** token |
 | Run Now: connection refused or timeout | Collector cannot reach the monitor on 443 | From the collector: `curl -k https://<monitor>/api/health`. Firewall or security group |
-| No test devices under the root device | Discovery has not run yet, or cannot reach the monitor | **Run Now** on *Synth Monitor: Discovery* on the root device. From the collector: `curl -k https://<monitor>/api/monitor/status` lists every test |
+| No test devices under the root device | Discovery has not run on its schedule yet (each level of the tree takes one 15-minute cycle), or cannot reach the monitor | **Run Now** on *Synth Monitor: Discovery* on the root device shows any error, but is a simulation and creates no device. From the collector: `curl -k https://<monitor>/api/monitor/status` lists every test |
 | Run Now succeeds but collects **no indexes** | The device name matches no group or test, the test is disabled, or it has not run yet | `curl -k "https://<monitor>/api/results/latest?group=<device name>"`. An empty `steps` list means a wrong name, a disabled test, or no runs. The Deployment page's *SL1 device names* row lists names that cannot work |
 | A renamed test has **two devices** | The installed PowerPack identifies devices by name | Install PowerPack v0.12 ([Renaming a test](#renaming-a-test)), then delete the device under the old name |
 | A renamed test's device keeps its **old name** | Preserve Hostname is on for the device, or the PowerPack predates the test key | The test's **Skylar One** tab. Turn Preserve Hostname off (SL1 turns it on for discovered devices); the next discovery renames the device |
 | A test device collects **other tests' steps** | The test is named after a group that holds other tests, and the group wins | Rename the test or the group. The Deployment page lists the clash |
 | Two groups normalise to the same name (e.g. `a-b` and `a_b`) | The monitor refuses to guess | Rename one group, or name the device exactly after one of them |
-| Data collects, but **no event** after two failures | You used Run Now, which does not evaluate alerts | Wait for the scheduled poll on the five-minute boundary |
+| Run Now shows a failure, but **no event** after two failures | Run Now is a simulation: it stores nothing and evaluates no alert | Wait for the scheduled poll on the five-minute boundary |
 | Event raised, but the message has **no link** | `SYNTH_PUBLIC_URL` not set | Set it and recreate the monitor. The Deployment page shows whether it is in effect |
 | Chart legends show numbers instead of step names | Dynamic Application objects edited or removed | Reinstall the PowerPack's Dynamic Application, or confirm the *Step Name* label object exists in the same group as *Duration* |
 | *Skylar One Edge*'s SL1 endpoint reads **Self-signed** or **Untrusted** | The SL1 has a lab, appliance or private-CA certificate | If the endpoint is not on the Endpoints page at all, see the next row but one. On the endpoint's page, an Admin presses **Accept this certificate**, or adds the CA under **Endpoint settings** on the Endpoints page. Edge itself checks only the origin and the login page |
@@ -974,7 +1050,7 @@ in the last day. Rename the device first, or choose another name.
 | Services show empty right after creation | First scheduled service processing has not run | Wait about ten minutes |
 | No SLO devices under the root device | PowerPack v0.9 or later not installed, *SLO Discovery* not aligned on the root, or no SLO exists | The root device's **Collections** tab. From the collector: `curl -k https://<monitor>/api/slos/latest` lists every SLO |
 | An SLO device collects nothing | The SLO was deleted, or the device was renamed | `curl -k "https://<monitor>/api/slos/latest?slo=<device name>"`. The name must match the SLO's exactly |
-| A test at two locations has **one device** in SL1 | Discovery has not run since the location was added, or the location is unplaceable | **Run Now** on *Synth Monitor: Discovery* (with v0.12, on *Synth Monitor: Location Discovery* on the location's device). The test's **Locations** panel in the monitor shows whether each location has a worker |
+| A test at two locations has **one device** in SL1 | Discovery has not run on its schedule since the location was added, or the location is unplaceable | Wait for the next scheduled *Synth Monitor: Discovery* (with v0.12, *Synth Monitor: Location Discovery* on the location's device); its **Run Now** output shows whether the new device will be made. The test's **Locations** panel in the monitor shows whether each location has a worker |
 | After installing v0.12, **no Tests, SLOs or Endpoints container** under a root | The monitor is below schema 34 | `curl -k https://<monitor>/api/health` shows `schema_version`. Upgrade the monitor; the containers appear at the next discovery cycle |
 | Devices show as **vanished** just after installing v0.12 | The site set a short *Component Vanish Timeout*, and the devices are moving into the tree | Nothing: they come back within about 15 seconds with the same ids. Nothing is deleted unless the *Component Purge Timeout* is short too ([Moving to v0.12](#moving-to-v012-from-the-flat-tree)) |
 | No **Workers** container on a control plane | *Synth Monitor: Workers* is not aligned on a root made before v0.12 | The root device's **Collections** tab: align it with the root's credential |

@@ -238,7 +238,9 @@ certificate.
 ## The Skylar One route and what it exposes
 
 `GET /api/endpoints/latest` needs **no sign-in**, like `/api/results/latest`,
-`/api/monitor/status` and `/api/slos/latest`, and it writes nothing. With no parameter it
+`/api/monitor/status` and `/api/slos/latest`: it answers a session or an API token, and
+anyone at all while the monitor does not require API tokens
+([Sign-in reference › API tokens](authentication.md#api-tokens)). It writes nothing. With no parameter it
 lists every endpoint not retired whose name fits in 128 characters; with
 `?endpoint=<name>` it returns that one, matched exactly, then normalised. An unknown name
 is an empty list.
@@ -254,10 +256,10 @@ string `none`, and without `SYNTH_PUBLIC_URL` the event text is the name alone.
 
 **What this exposes without sign-in, by decision:** every checked host name and port, with
 the figures above. An Admin-added endpoint can name an internal host no test result ever
-showed, and an issuer can name an internal CA. This was accepted over a machine credential,
-which would be new setup for every deployment. **Never sent:** a resolved address, a
-CNAME, a test name, a location, a network, a worker or a resolver. Restrict who can reach
-the monitor's port if host names are sensitive.
+showed, and an issuer can name an internal CA. This was accepted when the route needed no
+credential at all. **Never sent:** a resolved address, a CNAME, a test name, a location, a
+network, a worker or a resolver. If host names are sensitive, require API tokens, and
+restrict who can reach the monitor's port.
 
 ## Network traffic
 

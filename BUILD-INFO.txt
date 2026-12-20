@@ -1,3 +1,3 @@
-version=v0.29.0
-build_sha=9015209
-built_at=2026-12-15T20:57:35Z
+version=v0.30.0
+build_sha=980a003
+built_at=2026-12-20T20:52:24Z

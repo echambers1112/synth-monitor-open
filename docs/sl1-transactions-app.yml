@@ -32,8 +32,8 @@
 #                           Required - Stop Collection
 #   Align to:               the same group virtual devices as the Steps app,
 #                           with the same Basic/Snippet credential. The
-#                           credential supplies host and port; the objects
-#                           below request only the path.
+#                           credential supplies host, port and the API token;
+#                           the objects below request only the path.
 #
 # ─── Collection objects ─────────────────────────────────────────
 #
@@ -222,8 +222,8 @@ low_code:
 #   Synth: page vitals poor            Minor    message %M   expiry 30 min
 #   Synth: page vitals recovered       Healthy  message %M   auto-clears "Synth: page vitals poor"
 #
-# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
-# evaluate alerts.
+# Alerts are evaluated on SCHEDULED polls only. Run Now is a simulation: it
+# shows what would be collected, but stores nothing and evaluates no alert.
 #
 # ─── Two Majors per failure, by design ──────────────────────────
 #

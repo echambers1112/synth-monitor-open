@@ -1,0 +1,28 @@
+# A control plane and one pool of workers on OpenShift. Commit this to your
+# GitOps repo; it holds no secrets.
+image:
+  repository: registry.example.com/synth/scilo-synth-monitor-monitor
+  tag: v0.29.0
+  # digest: sha256:...      # prefer a digest in production
+
+timezone: Europe/Rome
+
+route:
+  host: synth-monitor.apps.example.com
+
+tls:
+  # The address range the OpenShift router connects from (see the README).
+  routerSource: 10.128.0.0/14
+
+controlPlane:
+  persistence:
+    storageClass: block-rwo     # your block storage class; never NFS
+    size: 50Gi
+
+workers:
+  pools:
+    - name: milan
+      replicas: 2
+      joinTokenSecret: {name: worker-join-token-milan, key: token}
+      credentialsSecrets: [test-credentials]
+      persistence: {size: 10Gi, storageClass: block-rwo}

@@ -40,7 +40,7 @@ flowchart TB
 | **SQLite reporter** | A custom Playwright reporter. It records the run, every named step (with nesting), the bounded error text, failed HTTP requests seen by the page, the failure screenshot and the failure trace. It strips colour codes and redacts the test's own secrets before anything is written. It never opens the database: it writes one record to the outbox |
 | **Outbox and ingest** | The outbox is a small SQLite file in `outbox/` beside the database. When a run ends, the scheduler adds how the attempt ended and hands the bundle to ingest, the only part that writes run history. Ingest stores a bundle once, however often it is delivered, and a bundle it cannot store yet waits in the outbox for the next minute's pass |
 | **Database** | A single SQLite file on the mounted `/data` volume. Screenshots, traces and the outbox sit beside it, so everything survives container replacement |
-| **HTTP API** | Serves SL1 (no sign-in needed on the SL1 paths) and the web UI's data. Full reference: [`api.md`](../api.md) |
+| **HTTP API** | Serves Skylar One (an API token, not a person's sign-in, on the Skylar One paths) and the web UI's data. Full reference: [`api.md`](../api.md) |
 | **Web UI** | For people: what is failing, history, evidence, schedules. See [Chapter 6](06-operating.md) |
 | **nginx** | Terminates HTTPS on 443 and forwards to the monitor on the internal network. The monitor's own port 8000 is not published |
 
@@ -172,8 +172,8 @@ stateDiagram-v2
 - **Clearing is automatic.** The first passing run raises a Healthy "recovered" event that
   clears the Major. If a step disappears entirely (renamed or removed), the Major event
   expires after 30 minutes.
-- **Alerts are evaluated on scheduled polls only.** SL1's *Run Now* collects data but
-  does not evaluate alerts. When testing, wait for the next five-minute boundary.
+- **Alerts are evaluated on scheduled polls only.** SL1's *Run Now* is a simulation:
+  it shows what the application collects, but stores nothing and evaluates no alert. When testing, wait for the next five-minute boundary.
 
 ## Target health versus tester health
 

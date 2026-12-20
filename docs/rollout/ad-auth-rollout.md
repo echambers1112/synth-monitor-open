@@ -27,8 +27,7 @@ safe to attempt.
 ### Four prerequisites
 
 None of these are code. All four are answers, and three of them can only come from the people who
-run your directory. The [LDAP directory questionnaire](ldap-directory-questionnaire.md) is the
-form for collecting them.
+run your directory. Your account team has a questionnaire for collecting them.
 
 #### 1. Confirm the gating group covers the intended audience ⚠ highest risk
 
@@ -69,7 +68,7 @@ There is deliberately **no local emergency account**. If the service-account pas
 without warning, every human loses dashboard access until the new one is supplied. Monitoring
 keeps running throughout.
 
-Section 4 of the questionnaire asks for a named person or ticket queue. "We'll let you know" is
+Ask your directory team for a named person or ticket queue. "We'll let you know" is
 not an answer that survives a 2 a.m. rotation.
 
 #### 4. Decide the nginx SL1 allowlist
@@ -297,8 +296,6 @@ page disclosing it.
 
 ## Related documents
 
-- [LDAP directory questionnaire](ldap-directory-questionnaire.md) — the form for collecting the
-  prerequisites
 - `PODMAN-DEPLOY.md` § Sign-in is off until you configure it — the deployment-side view of the
   same switch, including what a partial configuration does to the container
 - [Sign-in reference](../reference/authentication.md) — the full configuration reference

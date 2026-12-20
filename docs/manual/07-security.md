@@ -9,30 +9,44 @@ credentials live. The detailed configuration references are linked from each sec
 flowchart LR
   subgraph open["No sign-in, by design"]
     H["/api/health<br/>container health check"]
-    R["/api/results/latest<br/>SL1 step results"]
-    M["/api/monitor/status<br/>SL1 tester health"]
-    SS["/api/runs/:id/screenshot<br/>failure screenshots"]
     L["/login · /setup<br/>sign-in pages"]
+  end
+  subgraph polled["Session or API token (anyone, until tokens are required)"]
+    R["/api/results/latest<br/>Skylar One step results"]
+    M["/api/monitor/status<br/>Skylar One tester health"]
+    SLO["/api/slos/latest · /api/endpoints/latest"]
+    SS["/api/runs/:id/screenshot<br/>failure screenshots"]
+  end
+  subgraph read["Session, or a Read API token"]
+    RD["/api/tests · /api/runs/latest<br/>/api/logs · CSV exports"]
   end
   subgraph gated["Session required, always"]
     UI["/ui/* web UI"]
-    T["/api/tests/* · /api/users/*"]
+    W["every change · /api/users/*"]
     TR["/api/runs/:id/trace<br/>Operator only"]
   end
-  SL1[SL1 collector] --> R & M
+  SL1[Skylar One collector] -->|polling token| polled
+  SCR[Dashboards and scripts] -->|Read token| read
   ORCH[Docker / Podman] --> H
   PPL[People] --> UI
 ```
 
-The SL1 endpoints answer without a session so the Dynamic Applications need no credential.
-What they return is chosen with that in mind: names, durations, pass/fail, a bounded error
-summary, and the public link. They return no credentials, no vault topology, and nothing
-that names the sign-in method. A failed run's whole-run row also carries its likely cause:
-a fixed cause code, a fixed detail code (such as `ERR_NAME_NOT_RESOLVED` or `503`) and the
-host the cause concerns, so anyone who can reach the route can read which host a failing
-test was trying to reach. That was accepted so that Skylar One needs no credential, and
-because the host is what the operator acts on. It is never a path, query, port, IP
-address, locator or page text.
+**The five routes Skylar One polls** (test results, tester health, SLOs, endpoints and
+run screenshots) answer a signed-in person or a deployment **API token**. A monitor
+installed new requires a token from the start. A monitor upgraded from a release before
+API tokens answers anyone who can reach these routes, as it always did, until an Admin
+turns on **Require API tokens** on the Deployment page; until then its *Skylar One API* row
+warns, with a count of the calls answered without a token. See
+[API tokens](#api-tokens) below.
+
+What these routes return is chosen on the assumption that someone without a session may
+read it: names, durations, pass/fail, a bounded error summary, and the public link. They
+return no credentials, no vault topology, and nothing that names the sign-in method. A
+failed run's whole-run row also carries its likely cause: a fixed cause code, a fixed
+detail code (such as `ERR_NAME_NOT_RESOLVED` or `503`) and the host the cause concerns, so
+whoever can read the route can read which host a failing test was trying to reach. That
+was accepted because the host is what the operator acts on. It is never a path, query,
+port, IP address, locator or page text.
 
 Since v0.28.0 the links in those events carry a test's, SLO's or endpoint's numeric id
 (`/ui/t/12`) rather than its name, so the id is readable there too. It is a number that
@@ -40,7 +54,7 @@ means something only to this monitor, and the page it opens needs a session. The
 row also carries the test's availability over the last 24 hours, the figure an SLO on that
 test alone would show.
 
-On a control plane, a test can run from more than one location, and then the SL1 endpoints
+On a control plane, a test can run from more than one location, and then the polled routes
 also carry **location display names**: in the `<test> @ <location>` device names, in the
 event text (*passes from London / Outside*), and in tester health's list of locations.
 That was accepted because the names are what tells an operator where a failure is, and
@@ -54,9 +68,38 @@ id on the monitor with its location's name, when it last synced and the concurre
 build version it last reported. Choose Application names as you would group names, which
 reach Skylar One already. A worker's own name never leaves the signed-in pages.
 
-To narrow who can reach the SL1 paths, nginx carries a **collector allowlist**: the
-`geo $sl1_allowed` block in `nginx/nginx.conf`. It ships open. Add your collectors' CIDRs,
-set `default 0`, and rebuild the nginx image. Pair this with a firewall rule on 443.
+To narrow who can reach the polled routes by address as well, nginx carries a **collector
+allowlist**: the `geo $sl1_allowed` block in `nginx/nginx.conf`. It ships open. Add your
+collectors' CIDRs, set `default 0`, and rebuild the nginx image. Pair this with a firewall
+rule on 443. Requiring API tokens does not depend on the caller's address, so it still
+holds behind a load balancer or an OpenShift route that hides it.
+
+## API tokens
+
+An API token lets Skylar One, a dashboard or a script read the monitor's API without
+signing in. Tokens belong to the deployment, not to a person: a token keeps working when
+the Admin who made it leaves.
+
+- **Admins create and revoke them** on the **Deployment** page. Each has a name, a reach
+  and an expiry (never, 90 days, a year, or a date). The token is shown once, when it is
+  made; the monitor keeps only a hash. Creating, revoking and requiring tokens are recorded
+  in the account history.
+- **Two reaches.** *Skylar One polling* reaches the five routes Skylar One polls and
+  nothing else. *Read* reaches those and every other API read a Viewer can make, except
+  failure traces, which can hold captured credentials.
+- **A token never changes anything.** It cannot make a write, open a page, download a
+  trace or reach an Operator or Admin route. It is not a user.
+- **Skylar One sends it** as the password of the Basic/Snippet credential, with any
+  username. The username must not be blank: Skylar One sends nothing when it is
+  ([Chapter 4](04-connecting-skylar-one.md#step-2-point-a-credential-at-the-monitor)).
+- **Refused calls are listed** on the Deployment page with the reason and the address they
+  came from, because a refused Skylar One poll raises no event in Skylar One. That list, a
+  token's last use and the count of calls answered without a token are kept in memory, and
+  start again when the monitor restarts.
+- **Moving an existing monitor to tokens** without a gap in collection is in
+  [Chapter 4](04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens).
+
+Full reference: [Sign-in reference › API tokens](../reference/authentication.md#api-tokens).
 
 ## Sign-in
 
@@ -99,7 +142,8 @@ Behaviours worth knowing:
   [Chapter 6](06-operating.md#if-nobody-can-sign-in-as-an-admin). `AUTH_DISABLED` is
   retired and ignored.
 - **Monitoring never depends on sign-in.** A directory or provider outage blocks people
-  from the UI; an unclaimed monitor still runs its tests. Tests and SL1 collection carry on.
+  from the UI; an unclaimed monitor still runs its tests. Tests and Skylar One collection
+  carry on: Skylar One presents an API token, never a person's sign-in.
 
 Full reference, including non-AD directories, Salesforce specifics and diagnosing failed
 sign-ins: [Sign-in reference › Web UI Authentication](../reference/authentication.md#web-ui-authentication).
@@ -197,6 +241,8 @@ production monitor.
 - [ ] Claimed promptly after install, with at least two Admins. Under LDAP or OIDC, one
       break-glass built-in Admin whose password is kept with your emergency credentials.
 - [ ] A certificate from your CA, matching `SYNTH_PUBLIC_URL`.
+- [ ] **Require API tokens** on, and the Deployment page's *Skylar One API* row reading
+      *tokens required*.
 - [ ] The nginx collector allowlist set, plus a firewall rule allowing 443 from collectors
       and users only.
 - [ ] Every test has an explicit `env_scope`, and none logs `has no declared env_scope`.

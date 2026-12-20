@@ -1,3 +1,17 @@
+# Every service's log is capped: up to 5 files of 10 MB each, the oldest
+# dropped first. json-file because Docker and Podman both accept it (Podman
+# reads it as k8s-file and rejects Docker's `local`; it keeps the extra files
+# only with conmon 2.2.0 or newer, and otherwise empties the one file at 10 MB). A container's log goes
+# when the container is removed, which an upgrade's --force-recreate does, so
+# the upgrade steps save it first; a journald override keeps it instead (see
+# the Logs section of the operating manual). A change here takes effect only
+# when the containers are recreated.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # TLS reverse proxy — terminates HTTPS and forwards to monitor
   nginx:
@@ -7,6 +21,7 @@ services:
     depends_on:
       - monitor
     restart: unless-stopped
+    logging: *logging
 
   # Production: API server + scheduler + headless test runner
   monitor:
@@ -34,6 +49,7 @@ services:
       - DB_PATH=/data/synth-monitor.db
       - LOG_LEVEL=${LOG_LEVEL:-info}
     restart: unless-stopped
+    logging: *logging
     # On SIGTERM the production image stops scheduling and lets runs in progress
     # finish, for up to the watchdog's 5 minutes, before it exits (#150). The runtime's
     # default is 10 seconds, after which it SIGKILLs and every run in progress
@@ -78,6 +94,7 @@ services:
     stdin_open: true
     tty: true
     command: ["/app/scripts/start-debug.sh"]
+    logging: *logging
 
   # Shell: maintenance access
   shell:
@@ -96,3 +113,4 @@ services:
     entrypoint: /bin/bash
     stdin_open: true
     tty: true
+    logging: *logging

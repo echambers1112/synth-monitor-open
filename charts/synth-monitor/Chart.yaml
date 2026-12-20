@@ -1,0 +1,11 @@
+apiVersion: v2
+name: synth-monitor
+description: >-
+  Synthetic Monitor on Kubernetes and OpenShift: a control plane (or an
+  all-in-one monitor) and pools of workers. Secrets are referenced by name
+  only, so SealedSecrets or a vault sync fit as they are.
+type: application
+# The chart's own version moves with the product's: one chart per release.
+version: 0.30.0
+appVersion: "v0.30.0"
+kubeVersion: ">=1.27.0-0"

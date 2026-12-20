@@ -1,0 +1,32 @@
+{{- /* Refusals at render time, so a wrong values file fails in ArgoCD's diff
+       rather than as a pod that never starts. */ -}}
+{{- if not (or .Values.controlPlane.enabled .Values.workers.pools) -}}
+{{- fail "nothing to deploy: enable controlPlane or list at least one worker pool" -}}
+{{- end -}}
+{{- if and .Values.controlPlane.enabled (not (has .Values.controlPlane.role (list "control-plane" "all-in-one"))) -}}
+{{- fail "controlPlane.role must be control-plane or all-in-one" -}}
+{{- end -}}
+{{- if and .Values.controlPlane.enabled (eq .Values.controlPlane.role "all-in-one") .Values.workers.pools -}}
+{{- fail "an all-in-one monitor takes no workers: set controlPlane.role to control-plane, or remove workers.pools" -}}
+{{- end -}}
+{{- if and .Values.route.enabled .Values.ingress.enabled -}}
+{{- fail "enable route or ingress, not both" -}}
+{{- end -}}
+{{- if and .Values.controlPlane.enabled .Values.route.enabled (not .Values.route.host) -}}
+{{- fail "route.host is required: a Route is reached by host name only" -}}
+{{- end -}}
+{{- if and .Values.controlPlane.enabled .Values.ingress.enabled (not .Values.ingress.host) -}}
+{{- fail "ingress.host is required" -}}
+{{- end -}}
+{{- if and .Values.controlPlane.enabled (or .Values.route.enabled .Values.ingress.enabled) (not .Values.tls.routerSource) -}}
+{{- fail "tls.routerSource is required: the address range the router connects from (see the README)" -}}
+{{- end -}}
+{{- if and .Values.workers.pools (not .Values.controlPlane.enabled) (not .Values.workers.controlPlaneUrl) -}}
+{{- fail "workers.controlPlaneUrl is required when this release has no control plane" -}}
+{{- end -}}
+{{- if and .Values.workers.pools (not .Values.controlPlane.enabled) (not (or .Values.workers.caConfigMap .Values.workers.caFingerprint)) -}}
+{{- fail "workers need workers.caConfigMap or workers.caFingerprint to verify a control plane outside this release" -}}
+{{- end -}}
+{{- if and .Values.workers.pools .Values.controlPlane.enabled (not .Values.tls.serviceCA) (not (or .Values.workers.caConfigMap .Values.workers.caFingerprint)) -}}
+{{- fail "without tls.serviceCA, workers need workers.caConfigMap or workers.caFingerprint" -}}
+{{- end -}}

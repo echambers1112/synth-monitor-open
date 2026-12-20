@@ -1,0 +1,153 @@
+# Synthetic Monitor Helm chart.
+#
+# Nothing in this file is a secret, and nothing in it should become one: every
+# credential is read from a Secret you create (by hand, as a SealedSecret, or
+# synced from a vault) and referenced here by NAME. See the chart README.
+#
+# The defaults are for OpenShift: the restricted-v2 SCC with the namespace's
+# random UID, a re-encrypt Route, and the cluster's service CA for TLS inside
+# the cluster. For plain Kubernetes, see "Without OpenShift" in the README.
+
+image:
+  # The released image is delivered as a tarball; push it to a registry your
+  # cluster can pull from and name that here, e.g.
+  # registry.example.com/synth/scilo-synth-monitor-monitor
+  repository: scilo-synth-monitor-monitor
+  # Defaults to the chart's appVersion. Prefer a digest in production.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Schedules fire in the control plane's time zone; a pod is UTC unless set.
+timezone: UTC
+
+# Extra labels on every object.
+commonLabels: {}
+
+controlPlane:
+  enabled: true
+  # control-plane: hands tests to workers and runs none itself.
+  # all-in-one:    runs every test in this pod (no workers needed).
+  role: control-plane
+  # The address people use to reach the UI, e.g. https://synth.apps.example.com.
+  # Defaults to https://<route.host or ingress.host>.
+  publicUrl: ""
+  # How the monitor names itself to Skylar One. Defaults to the release name.
+  containerId: ""
+  persistence:
+    # Block storage (ReadWriteOnce). Never NFS: the database is SQLite.
+    size: 50Gi
+    storageClass: ""
+    # Use a claim you made yourself instead of creating one.
+    existingClaim: ""
+    # Keep the claim when the release is uninstalled.
+    keepOnUninstall: true
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1228Mi}
+  # Plain extra environment variables (never secrets).
+  env: []
+  # Secrets and ConfigMaps to load whole as environment variables, for
+  # example the LDAP or OIDC settings:  - secretRef: {name: synth-auth}
+  envFrom: []
+  # all-in-one only: Chromium's shared memory and the stop window.
+  shmSize: 1Gi
+  # Before a new image starts on the database, copy it (SQLite VACUUM INTO)
+  # to <volume>/backups. Size the volume for the copies.
+  backup:
+    enabled: true
+    keep: 2
+  # Rollback: the file name of a backup under <volume>/backups to put back
+  # before the monitor starts. Applied once; see the README before using it.
+  restoreFrom: ""
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# TLS inside the control plane pod: an unprivileged nginx sidecar terminates
+# HTTPS for the router (8443) and for workers (9443); the app listens on
+# 127.0.0.1 only.
+tls:
+  # OpenShift: the service CA issues the sidecar's certificate and rotates it.
+  serviceCA: true
+  # Otherwise: an existing kubernetes.io/tls Secret for the control plane's
+  # Service name (<release>-control-plane.<namespace>.svc).
+  secretName: ""
+  # The address range the router or ingress controller connects from: the pod
+  # network when it runs on it, the nodes' addresses when it uses the host
+  # network. Forwarded client addresses are believed only from here.
+  routerSource: ""
+  sidecar:
+    # Pinned by digest (the multi-arch index); Dependabot opens the bump.
+    image: docker.io/nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 50m, memory: 32Mi}
+      limits: {memory: 128Mi}
+
+route:
+  enabled: true
+  host: ""
+  # reencrypt (to the sidecar) is the tested setting.
+  termination: reencrypt
+  # OpenShift 4.14+: a kubernetes.io/tls Secret holding the Route's own
+  # certificate. Empty: the router's default certificate.
+  externalCertificateSecret: ""
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  # kubernetes.io/tls Secret for the host.
+  tlsSecret: ""
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Namespace the router or ingress controller pods run in.
+  routerNamespace: openshift-ingress
+
+workers:
+  # Where workers reach the control plane. Defaults to this release's control
+  # plane Service, inside the cluster.
+  controlPlaneUrl: ""
+  # A ConfigMap holding the CA that signed the control plane's certificate
+  # (key ca.crt by default). Defaults to the service-CA bundle this chart
+  # makes when tls.serviceCA is on.
+  caConfigMap: ""
+  caKey: ""
+  # Or a pinned certificate fingerprint (SHA-256). A CA survives certificate
+  # rotation; a pin does not.
+  caFingerprint: ""
+  # One StatefulSet per pool. Every replica in a pool gets the same join
+  # token, and the token fixes the pool's location and zone, so a second
+  # location is a second pool with its own token Secret.
+  pools: []
+  #  - name: east
+  #    replicas: 2
+  #    joinTokenSecret: {name: worker-join-token-east, key: token}
+  #    credentialsSecrets: [test-credentials]
+
+  # Defaults for every pool; a pool may override any of these.
+  defaults:
+    replicas: 2
+    joinTokenSecret: {name: worker-join-token, key: token}
+    # Each key becomes an environment variable on the worker; a test still
+    # receives only the names it declares.
+    credentialsSecrets: []
+    persistence: {size: 10Gi, storageClass: ""}
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      # The memory limit sets each worker's concurrency cap (about one run
+      # per 450 MB). Without one the worker sizes itself from the node.
+      limits: {memory: 3Gi}
+    shmSize: 1Gi
+    env: []
+    envFrom: []
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}

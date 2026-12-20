@@ -4,6 +4,69 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.30.0
+
+**PowerPack 0.12 stays the current PowerPack**, and nothing has to change in Skylar One on
+the day you upgrade. The upgrade migrates the database to schema 35. On a control plane,
+upgrade the workers in the same window (see *Start spread* below).
+
+What changed in the monitor:
+
+- **API tokens** (schema 35). Admins create deployment API tokens on the **Deployment**
+  page, and a new setting, **Require API tokens**, closes the five routes Skylar One polls
+  (the results feed, monitor status, SLOs, endpoints and run screenshots) to anyone without
+  a token or a session.
+  - **An upgraded monitor keeps answering Skylar One as before.** The setting starts off,
+    and the Deployment page's *Skylar One API* row warns until it is on. Move each monitor
+    across in this order (Chapter 4, *Moving an existing monitor to API tokens*): create a
+    token, put it in the password of the credential Skylar One uses for the monitor, check
+    the Deployment page, then turn the setting on.
+  - **The credential needs a username.** Skylar One sends the token only when the
+    credential's username is set too; any text will do.
+  - **A new install requires tokens from the start**, and so does a monitor whose data
+    volume is lost or recreated. Skylar One's polls are refused until an Admin creates a
+    token and puts it in the credential. A refused poll raises no event in Skylar One:
+    collection just stops, so check the Deployment page's *Refused calls* list after any
+    change to tokens or the setting.
+  - A later release will require tokens on every monitor. Move your monitors before then.
+- **Start spread: wide by default.** Each test's scheduled start is now spread over its
+  interval, at most 5 minutes after its time, instead of within 2 minutes. At 700
+  five-minute tests this lowered the peak from 188 runs at once to 78. Each test's start
+  second moves once at the upgrade, so the first run after it comes sooner or later than
+  one interval after the last. Set `START_SPREAD=narrow` to keep the old behaviour. **On a
+  control plane**, upgrade the workers in the same window, or set `START_SPREAD=narrow` on
+  the control plane until they are upgraded.
+- **A gentler nightly cleanup.** The 2 AM cleanup deletes in smaller pieces when the
+  database is busy and finds orphaned screenshots and traces without reading every run.
+  It refreshes the database's planner statistics in full only on Sunday nights. On a large
+  monitor the cleanup takes longer, and Skylar One's polls are answered promptly throughout.
+- **Support bundle.** `scripts/support/synth-support-bundle.sh` gathers what Support needs
+  into one file, with secrets removed (Chapter 6, *Reporting a problem*). On a monitor
+  that requires API tokens, give it a token so it can time the status route.
+- **Container logs are capped** at five files of 10 MB per container, and the monitor
+  repeats its configuration in one log line every hour.
+- **Images are built from base images pinned by digest** (listed below).
+- **Redaction** no longer lets one secret's marker split another's lower-cased spelling
+  inside a host name.
+- **OpenShift:** a Helm chart for an all-in-one monitor or a control plane with workers,
+  in `charts/synth-monitor/`, with sizing in `docs/reference/sizing.md` and
+  `docs/manual/scaling.md`.
+- **The manual** has a step-by-step install on Ubuntu with Docker, and pictures.
+
+The LDAP and CyberArk questionnaires and the CyberArk integration notes are no longer in
+this repository. Your account team sends them when you need one. The rollout guides stay.
+
+**Rolling back below schema 35** reopens the five routes: an older build has no tokens and
+answers them to anyone who can reach them. Skylar One keeps collecting.
+
+After starting, check that `/api/health` reports `"version":"v0.30.0"` and
+`"schema_version":35`, and that the log's configuration line reads `Start spread: wide`
+(or `narrow`, if you set it).
+
+Base images:
+- `nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8`
+- `node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7`
+
 ## v0.29.0
 
 **PowerPack 0.12 is the new current PowerPack.** It arranges the monitor's Skylar One devices

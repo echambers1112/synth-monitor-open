@@ -176,6 +176,42 @@ low_code:
 #         value: "tests[].{_index: test_key || test_name, _value: seconds_since_last_run}"
 #         index: true
 
+# ─── Collection Object 5: API Tokens Required ───────────────────
+#
+#   Object Name: API Tokens Required
+#   Class Type:  Config Character [10]
+#   Group:       2
+#
+# Not per test: one value for the monitor. "true" once an Admin has turned on
+# "Require API tokens" on the Deployment page; "false" while the routes
+# Skylar One polls answer anyone who can reach the monitor. A monitor older
+# than API tokens sends no `api_tokens_required`, which reads "null" here and
+# raises nothing. Its own group, because it has no per-test index.
+#
+# Written for the PowerPack build to follow; not yet proven in a lab.
+#
+# low_code:
+#   version: 2
+#   steps:
+#     - http:
+#         uri: "/api/monitor/status"
+#         verify: false
+#     - json
+#     - jmespath:
+#         value: "to_string(api_tokens_required)"
+#
+# Alert, quoted for the reason under Alerting below:
+#
+#   Synth monitor: API open                   Maintain State: Yes
+#     Formula:  result('o_<api_tokens_required>') == 'false'
+#     Message:  Synthetic monitor: its API answers without a token; create an API token, put it in this device's credential, then require API tokens
+#
+#   Synth monitor: API tokens required        Maintain State: No
+#     Formula:  result('o_<api_tokens_required>') == 'true' and active(a_<API open>)
+#
+# Event policies: "API open" Minor (a nag, never a block); "API tokens
+# required" Healthy, auto-clearing it.
+
 # ─── Validated output ───────────────────────────────────────────
 #
 # All three expressions above were run against a real payload from
@@ -203,7 +239,8 @@ low_code:
 #         "last_run": "2026-09-01 15:05:57",
 #         "seconds_since_last_run": 86400
 #       }
-#     ]
+#     ],
+#     "api_tokens_required": true
 #   }
 #
 # ─── The state vocabulary ───────────────────────────────────────
@@ -303,8 +340,8 @@ low_code:
 # troubleshooting story and the device name already carries it.
 #
 # Detail is a FIXED vocabulary, never free text, and deliberately so: this
-# endpoint is auth-exempt because SL1 must poll it without credentials, so
-# anything here is readable by an unauthenticated caller. A raw CyberArk error
+# endpoint answers without a session (a polling API token, or anyone while
+# tokens are not required), so anything here may be readable by any caller. A raw CyberArk error
 # would disclose Safe and Object names — the client's vault topology — to
 # exactly that caller.
 #

@@ -28,8 +28,9 @@
 #   Align to:               every "Synthetic Monitor | SLO" device, through
 #                           the Component tab of sl1-slo-discovery-app.yml,
 #                           with the same Basic/Snippet credential as the
-#                           other apps. The credential supplies host and
-#                           port; the objects below request only the path.
+#                           other apps. The credential supplies host, port
+#                           and the API token; the objects below request
+#                           only the path.
 #
 # ─── Collection objects ─────────────────────────────────────────
 #
@@ -125,7 +126,8 @@ low_code:
 #     value: "slos[].{_index: slo_name, _value: event_text}"
 #
 # The objectives, the owner, the description, the key transactions' names and
-# any Apdex T are NEVER sent; the route is auth-exempt and carries names and
+# any Apdex T are NEVER sent; the route answers without a session (to a
+# polling API token, or to anyone while tokens are not required) and carries names and
 # figures only. Change an SLO on the monitor's SLOs page (Admin).
 #
 # Labels and legends (SL1 12.5): a Label shares a group with the object it
@@ -211,8 +213,8 @@ low_code:
 #   Synth SLO: budget exhausted          Critical  message %M   expiry 30 min
 #   Synth SLO: budget restored           Healthy   message %M   auto-clears "Synth SLO: budget exhausted"
 #
-# Alerts are evaluated on SCHEDULED polls only. Run Now collects but does not
-# evaluate alerts.
+# Alerts are evaluated on SCHEDULED polls only. Run Now is a simulation: it
+# shows what would be collected, but stores nothing and evaluates no alert.
 #
 # A broken key transaction also raises the Transactions app's "Synth:
 # transaction failed" on its test device. The two answer different questions

@@ -15,6 +15,12 @@
 #   ./synth-diag.sh --minutes 11    # sample two 5-minute cycles
 #   ./synth-diag.sh --hide-names    # replace test names with test-1, test-2...
 #   ./synth-diag.sh --container my-monitor --runtime podman
+#   SYNTH_API_TOKEN=smk_... ./synth-diag.sh   # time /api/monitor/status on a monitor that requires API tokens
+#
+# A monitor that requires API tokens refuses /api/monitor/status without one.
+# Give a token in SYNTH_API_TOKEN (never as an argument, which other users can
+# see): it is passed into the container by name, sent to that one route, and
+# written nowhere. Without one, sample.jsonl says the route was not sampled.
 #
 # Output: ./synth-diag-<UTC time>/ and ./synth-diag-<UTC time>.tar.gz
 #
@@ -25,7 +31,7 @@
 # /api/monitor/status calls, not by that plan.
 set -uo pipefail
 
-VERSION=1
+VERSION=2
 MINUTES=6
 HOURS=48
 CONTAINER=""
@@ -100,8 +106,13 @@ const r = await fetch("http://127.0.0.1:" + (process.env.PORT || 8000) + "/api/h
 console.log(JSON.stringify(await r.json(), null, 1));'
 {
   echo "health:"; xnode "$HEALTH_JS" 2>&1
-  echo; echo "startup lines (first of each since the container started):"
-  $RUNTIME logs "$CONTAINER" 2>&1 | grep -E '^\[config\]|Concurrency cap|Telemetry: (on|off)|schema|migrat' | awk '!seen[$0]++' | head -40
+  # The monitor repeats one configuration line every hour, so the newest is in the log
+  # however long ago the startup lines rotated out. An earlier release writes none.
+  echo; echo "configuration (the newest summary line):"
+  CONFIG_LINE=$($RUNTIME logs "$CONTAINER" 2>&1 | grep -F '[config] Configuration:' | tail -n 1)
+  echo "${CONFIG_LINE:-  (none in the log: an earlier release, or the log was not collected)}"
+  echo; echo "startup lines (first of each still in the log; gone once the log has rotated):"
+  $RUNTIME logs "$CONTAINER" 2>&1 | grep -E '^\[config\]|Concurrency cap|Telemetry: (on|off)|schema|migrat' | grep -vF '[config] Configuration:' | awk '!seen[$0]++' | head -40
 } > "$OUT/monitor.txt" 2>&1
 
 # ── 4. Database: sizes, counts and run history (read-only) ──────────────────
@@ -206,7 +217,8 @@ import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const pending = new Map(); const routes = new Map(); const slow = []; const msgs = new Map(); const hourly = new Map();
 let lines = 0, first = null, last = null;
-// Telemetry lines (synth_telemetry). The startup line is read from the whole log by the shell and passed in.
+// Telemetry lines (synth_telemetry). The newest configuration or startup line holding the telemetry
+// setting is read from the whole log by the shell and passed in.
 const hide = process.argv[1] === "1"; const startup = process.argv[2] ?? "";
 let aliases = {}; try { aliases = JSON.parse(process.argv[3] || "{}"); } catch {}
 const minutes = []; const events = []; let malformed = 0;
@@ -268,7 +280,7 @@ const status = minutes.length + events.length + malformed > 0 ? "telemetry on"
   : /Telemetry: off/.test(startupText) ? "telemetry off" : "telemetry on, but no telemetry lines in the part of the log that was read";
 const dbTop = top(dbAgg, 10), jobTop = top(jobAgg, 10);
 const rep = [status];
-if (startupText) rep.push(`startup line: ${startupText}`);
+if (startupText) rep.push(`configuration or startup line: ${startupText}`);
 if (minutes.length + events.length + malformed > 0) {
   rep.push(`${minutes.length} minute lines, ${events.length} event lines, ${malformed} malformed lines skipped`);
   rep.push("worst minutes by event loop max:", ...worst.map((m) => `  ${m.from} ${m.window_s} s: loop max ${m.loop.max_ms} ms, p99 ${m.loop.p99_ms} ms, mean ${m.loop.mean_ms} ms`));
@@ -288,8 +300,10 @@ console.log(JSON.stringify({
   telemetry_report: rep,
 }, null, 1));'
 echo "reading the last ${HOURS} h of the monitor's log..."
-# The startup line is written once, so it is read from the whole log, not only the last ${HOURS} h.
-# The last one counts: a restart with a changed setting writes a new one.
+# The telemetry setting is read from the whole log, not only the last ${HOURS} h: from the
+# hourly configuration line (Telemetry: is its last part), or on an earlier release from the
+# startup line, which is written once. The last one counts: a restart with a changed setting
+# writes a new one.
 TELEMETRY_START=$($RUNTIME logs "$CONTAINER" 2>&1 | grep -E 'Telemetry: (on|off)' | tail -n 1)
 $RUNTIME logs --since "${HOURS}h" "$CONTAINER" 2>&1 | "$RUNTIME" exec -i "$CONTAINER" node --input-type=module -e "$LOG_JS" -- "$HIDE_NAMES" "$TELEMETRY_START" "$NAME_ALIASES" > "$OUT/logs.json" 2> "$OUT/logs.err"
 
@@ -311,13 +325,18 @@ function cg() {
     pids: num("/sys/fs/cgroup/pids/pids.current"), pids_max: num("/sys/fs/cgroup/pids/pids.max"),
     mem: num("/sys/fs/cgroup/memory/memory.usage_in_bytes"), mem_max: num("/sys/fs/cgroup/memory/memory.limit_in_bytes"), shmem: null, oom_kill: null, cpu_max: null };
 }
-async function time(path) { const t0 = performance.now();
-  try { const r = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(30000) }); await r.arrayBuffer(); return { s: r.status, ms: +(performance.now() - t0).toFixed(1) }; }
+const token = (process.env.SYNTH_API_TOKEN || "").trim();
+async function time(path, auth) { const t0 = performance.now();
+  try { const r = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(30000), ...(auth ? { headers: { authorization: `Bearer ${auth}` } } : {}) }); await r.arrayBuffer(); return { s: r.status, ms: +(performance.now() - t0).toFixed(1) }; }
   catch (e) { return { s: e.name, ms: +(performance.now() - t0).toFixed(1) }; } }
 // /api/monitor/status is timed three times only: on an affected version each call
 // holds the server for seconds, so sampling it would cause the slowness it measures.
-const statusTimes = []; for (let i = 0; i < 3; i++) { statusTimes.push(await time("/api/monitor/status")); await new Promise((r) => setTimeout(r, 2000)); }
-console.log(JSON.stringify({ cgroup: v2 ? "v2" : "v1", limits: (({ pids_max, mem_max, cpu_max }) => ({ pids_max, mem_max, cpu_max }))(cg()), monitor_status_ms: statusTimes }));
+// Refused for want of a token, it is not timed: a refusal says nothing about speed.
+const statusTimes = []; let statusNote;
+for (let i = 0; i < 3; i++) { const c = await time("/api/monitor/status", token);
+  if (c.s === 401 && !token) { statusNote = "not sampled: this monitor requires API tokens; give one as SYNTH_API_TOKEN to time /api/monitor/status"; break; }
+  statusTimes.push(c); await new Promise((r) => setTimeout(r, 2000)); }
+console.log(JSON.stringify({ cgroup: v2 ? "v2" : "v1", limits: (({ pids_max, mem_max, cpu_max }) => ({ pids_max, mem_max, cpu_max }))(cg()), monitor_status_ms: statusTimes, ...(statusNote ? { monitor_status_note: statusNote } : {}) }));
 let prev = cg(), prevT = performance.now(); const end = Date.now() + minutes * 60e3;
 while (Date.now() < end) {
   await new Promise((r) => setTimeout(r, 2000));
@@ -344,7 +363,8 @@ host_sample() {
 }
 host_sample > "$OUT/host-sample.txt" 2>&1 &
 HP=$!
-xnode "$SAMPLE_JS" "$MINUTES" > "$OUT/sample.jsonl" 2> "$OUT/sample.err"
+# The token, if any, by name only: its value never appears in an argument list.
+"$RUNTIME" exec -i -e SYNTH_API_TOKEN "$CONTAINER" node --input-type=module -e "$SAMPLE_JS" -- "$MINUTES" > "$OUT/sample.jsonl" 2> "$OUT/sample.err"
 wait $HP
 
 # ── 7. Summary ─────────────────────────────────────────────────────────────
@@ -353,7 +373,8 @@ wait $HP
   echo "container: $CONTAINER ($RUNTIME)"
   VER=$(grep -E '"(version|build_sha|schema_version)"' "$OUT/monitor.txt" | tr -d ' ,')
   echo "monitor version:"; echo "${VER:-  (not reported by /api/health; see monitor.txt)}" | sed 's/^/  /'
-  grep -m1 'Concurrency cap' "$OUT/monitor.txt"
+  echo "configuration: $(grep -A1 '^configuration (the newest summary line):' "$OUT/monitor.txt" | sed -n 2p | sed 's/^ *//; s/^\[config\] Configuration: //')"
+  grep -vF '[config] Configuration:' "$OUT/monitor.txt" | grep -m1 'Concurrency cap'
   echo "host: $(grep -E '^cpus:' "$OUT/host.txt")"
   echo "monitor_status_ms: $(head -1 "$OUT/sample.jsonl" | grep -o '"monitor_status_ms":[^]]*]' | cut -d: -f2-)"
   echo "database checks (database.json, query_plan_check):"
@@ -369,7 +390,7 @@ wait $HP
   echo "Files:"
   echo "  host.txt          CPU, memory, disk and pressure of the host"
   echo "  containers.txt    each container's image, restarts and limits"
-  echo "  monitor.txt       /api/health and the monitor's startup configuration lines"
+  echo "  monitor.txt       /api/health, the newest configuration line and the startup lines still in the log"
   echo "  database.json     sizes, row counts, runs and scheduler attempts per day, gaps in the last 48 h"
   echo "  logs.json         request times by route and by hour, slowest requests, warning counts, telemetry summary"
   echo "  sample.jsonl      first line: limits and three /api/monitor/status times; then every 2 s: CPU, threads, memory, /api/health time"

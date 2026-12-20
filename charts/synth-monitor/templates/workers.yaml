@@ -1,0 +1,141 @@
+{{- $root := . }}
+{{- $w := .Values.workers }}
+{{- $url := $w.controlPlaneUrl }}
+{{- if not $url }}{{- $url = printf "https://%s.%s.svc:9443" (include "synth.cpName" .) .Release.Namespace }}{{- end }}
+{{- $caCM := $w.caConfigMap }}
+{{- $caKey := default "ca.crt" $w.caKey }}
+{{- if and (not $caCM) .Values.tls.serviceCA .Values.controlPlane.enabled }}
+{{- $caCM = include "synth.caBundleName" . }}{{- $caKey = "service-ca.crt" }}
+{{- end }}
+{{- $names := dict }}
+{{- range $i, $pool := $w.pools }}
+{{- $p := mergeOverwrite (deepCopy $w.defaults) $pool }}
+{{- if not $p.name }}{{- fail (printf "workers.pools[%d] needs a name" $i) }}{{- end }}
+{{- if hasKey $names $p.name }}{{- fail (printf "workers.pools: the name %q is used twice" $p.name) }}{{- end }}
+{{- $_ := set $names $p.name true }}
+{{- $name := printf "%s-worker-%s" (include "synth.name" $root) $p.name }}
+---
+{{- /* A StatefulSet: stable names and one volume per replica, which is the
+       worker's identity (C3, C4). One pool is one join token, so one location
+       and zone. Workers need no inbound port (C20). */}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "synth.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: worker
+    synth.sciencelogic.com/pool: {{ $p.name }}
+spec:
+  serviceName: {{ $name }}
+  replicas: {{ $p.replicas }}
+  # Replace one pod at a time, each finishing its run first (C43).
+  updateStrategy: {type: RollingUpdate}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "synth.workerSelectorBase" $root | nindent 6 }}
+      synth.sciencelogic.com/pool: {{ $p.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "synth.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: worker
+        synth.sciencelogic.com/pool: {{ $p.name }}
+      {{- with $p.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "synth.name" $root }}-worker
+      automountServiceAccountToken: false
+      # Service variables would otherwise be reported as credential names (C12).
+      enableServiceLinks: false
+      # The pause container reaps Chromium's orphaned processes, as Compose's
+      # init: true does (C11).
+      shareProcessNamespace: true
+      # The 5-minute drain, 30 s of delivery, 30 s to leave, 30 s of margin (C5).
+      terminationGracePeriodSeconds: 390
+      securityContext: {{- include "synth.podSecurity" $root | nindent 8 }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: monitor
+          image: {{ include "synth.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          env:
+            - {name: SYNTH_ROLE, value: worker}
+            - {name: SYNTH_CONTROL_PLANE_URL, value: {{ $url | quote }}}
+            {{- if $w.caFingerprint }}
+            - {name: SYNTH_CONTROL_PLANE_FINGERPRINT, value: {{ $w.caFingerprint | quote }}}
+            {{- else }}
+            - {name: SYNTH_CONTROL_PLANE_CA, value: /etc/synth-ca/{{ $caKey }}}
+            {{- end }}
+            # Read only at first enrollment. Optional, so deleting the Secret
+            # after the workers enroll never stops a pod from starting (C33).
+            - name: SYNTH_JOIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $p.joinTokenSecret.name }}, key: {{ default "token" $p.joinTokenSecret.key }}, optional: true}
+            - {name: DB_PATH, value: /data/synth-monitor.db}
+            - {name: PORT, value: "8000"}
+            - {name: HOME, value: /scratch/home}
+            {{- with $p.env }}{{ toYaml . | nindent 12 }}{{- end }}
+          {{- if or $p.credentialsSecrets $p.envFrom }}
+          # Each key becomes a variable on the worker; a test still receives
+          # only the names it declares (C30).
+          envFrom:
+            {{- range $p.credentialsSecrets }}
+            - secretRef: {name: {{ . }}, optional: true}
+            {{- end }}
+            {{- with $p.envFrom }}{{ toYaml . | nindent 12 }}{{- end }}
+          {{- end }}
+          securityContext: {{- include "synth.containerSecurity" $root | nindent 12 }}
+          resources: {{- toYaml $p.resources | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /api/health, port: 8000}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/health, port: 8000}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: 8000}
+            periodSeconds: 30
+            failureThreshold: 6
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            {{- include "synth.scratchMounts" $root | nindent 12 }}
+            - {name: dshm, mountPath: /dev/shm}
+            {{- if not $w.caFingerprint }}
+            - {name: control-plane-ca, mountPath: /etc/synth-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        {{- include "synth.scratchVolumes" $root | nindent 8 }}
+        # Chromium needs more than the default 64 MiB; this counts inside the
+        # memory limit (C8).
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: {{ $p.shmSize }}}
+        {{- if not $w.caFingerprint }}
+        - name: control-plane-ca
+          configMap: {name: {{ required "workers.caConfigMap is required" $caCM }}}
+        {{- end }}
+      {{- with $p.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # Kept when a pod or the release goes: the volume is the worker's identity.
+  persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $p.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $p.persistence.size }}}}
+{{- end }}

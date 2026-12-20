@@ -49,4 +49,4 @@ Retrieval moves a credential from **permanently on disk** to **per-run in memory
 
 That is a large improvement, and it is the honest description — worth stating plainly, because it is the first question a PAM reviewer asks.
 
-Operator-facing rollout procedure: [`cyberark-rollout.md`](../rollout/cyberark-rollout.md). What we assumed while building without access to a CCP, and what changes if any of it is wrong: [`cyberark-integration-notes.md`](../rollout/cyberark-integration-notes.md).
+Operator-facing rollout procedure: [`cyberark-rollout.md`](../rollout/cyberark-rollout.md).

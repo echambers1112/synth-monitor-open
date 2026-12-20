@@ -19,12 +19,18 @@ Open `https://<monitor>/ui`. Nine destinations sit in the left-hand navigation:
 Opening a test gives eight tabs: **Runs**, **Steps**, **Failures**, **Source**,
 **Performance**, **Schedule**, **Skylar One** and **Endpoints**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
 
+![A test's page: its file, schedule, groups and Skylar One state, the Run now button, and its tabs, here the recent runs](images/test-detail.png)
+
 **The group selector** in the top bar filters every view to one group. It lives in the URL
 (`?group=expenses`), so a filtered view can be shared. A group that no longer exists shows
 everything, with a notice saying so. It never shows an empty table that would read as
 "nothing is failing".
 
+![The Activity page for the demo-shop group: each run the scheduler started, how it ended, when, how long it took, and its run number or error](images/activity.png)
+
 ### Reading the Overview tiles
+
+![The Overview page filtered to the demo-shop group: one tile per test, the failing one first, each with its status and the last six hours of durations](images/overview.png)
 
 Each test is one tile, sorted **Down** first, then **No runs yet**, **Up** and **Disabled**.
 The status is written on the tile as well as shown by its colour.
@@ -60,6 +66,8 @@ SLOs that have a key transaction in that group.
 
 The strip on **Tests** shows a test's last twelve runs, oldest first. It separates two situations a
 single status cannot:
+
+![The Tests page: each test with its status, twelve-run trend strip, duration, schedule, next and last run, and the spec files not yet added](images/tests.png)
 
 - **Just broke**: a run of green, then red. Something changed; look at what changed
   around that time.
@@ -362,6 +370,8 @@ endpoint's name is too long for Skylar One.
 
 When a test fails, the **Failures** views and the run page show:
 
+![The Failures page for the demo-shop group: each failed run with its likely cause, its error and its failure screenshot](images/failures.png)
+
 - **The likely cause**, on the run page, each **Failures** card and the test's **Runs**
   tab (see [The likely cause](#the-likely-cause) below).
 - **The error.** This is a bounded summary: the assertion, what was expected and what was
@@ -380,6 +390,8 @@ When a test fails, the **Failures** views and the run page show:
 Each test keeps two traces at most, at each of its locations: the **first** failure of the
 current outage (what broke) and the **latest** (what it looks like now). Earlier ones are deleted as new ones
 arrive. A trace is about 0.5–1 MB.
+
+![A test's latest failure: the likely cause with each check behind it, the error, and the steps with the one that failed](images/latest-failure.png)
 
 > Traces contain what the test typed, which can include credentials, and they are not
 > redacted. That is why downloading needs an Operator: a Viewer sees the button disabled,
@@ -588,10 +600,167 @@ Useful things to search for:
 - `Web Vitals capture is off for this test`: capture could not start for one run, which
   still ran and kept its result.
 
+### Where logs live and how long they are kept
+
+The monitor, nginx and a worker write their logs to the container's output, and the
+container runtime stores them. The compose files cap each container's log at **five files
+of 10 MB**: when the newest file reaches 10 MB a new one starts, and the oldest of the five
+is deleted. `docker compose logs` reads all of them. So no container's log takes more than
+about 50 MB on the host.
+
+Under Podman the setting reads differently: Podman stores the log as `k8s-file`, and keeps
+older files only with conmon 2.2.0 or newer (`podman info` shows the conmon version). With an
+older conmon the log is a single file that is emptied each time it reaches 10 MB, so right
+after that it holds almost nothing. Save the log before an upgrade either way, and consider
+the journald override below on such a host. This is from Podman's documentation; it has not
+been tried with this product.
+
+How many days that holds depends on how busy the monitor is: every request is logged, the
+health check alone makes one every 30 seconds, and telemetry writes a line a minute. To see
+how far back the log goes now, read its first line:
+
+```bash
+docker compose logs --no-color --timestamps monitor | head -n 1
+```
+
+The support scripts read the last 48 hours of the log by default
+([Support scripts reference](../reference/support-scripts.md)); when the log starts later
+than that, they read what there is.
+
+**The configuration line.** The lines a process writes as it starts (its start spread,
+concurrency cap, sign-in method, vault and telemetry settings) are written once, so on a
+monitor that has run long enough they have rotated out of the log. Each process (all-in-one,
+control plane and worker) therefore also writes its configuration in one line, when it starts
+and again every hour:
+
+```
+[config] Configuration: role: all-in-one | version: v1.2.3 (1a2b3c4) | schema: 34 | auth: built-in accounts | vault: off | Start spread: wide | Concurrency cap: 9 (from pids; pids.max 1024, memory 3904 MB) | Telemetry: on (event ≥ 1000 ms, slow ≥ 100 ms)
+```
+
+A control plane's line has no concurrency cap, because it runs no tests; a worker's has no
+schema, sign-in or start spread. The line names settings only, never an address, AppID,
+token or password, so it is safe to send to support. To read the current configuration:
+
+```bash
+docker compose logs monitor | grep -F '[config] Configuration:' | tail -n 1
+```
+
+**A container's log is deleted with the container.** Restarting a container (`restart`, a
+crash, a host reboot) keeps it. Recreating one does not: `--force-recreate`, `down`, and
+an `up` after `.env`, the image or a compose file changed all start a new container with an
+empty log. Every upgrade recreates the containers, so the upgrade steps save the log first.
+
+The cap takes effect only when a container is recreated. A monitor upgraded from a release
+without it keeps its old, uncapped log until the upgrade recreates it.
+
+**Saving the logs.** Before anything that recreates the containers, write their logs to a
+file:
+
+```bash
+mkdir -p logs
+docker compose logs --no-color --timestamps monitor nginx > "logs/before-$(date -u +%Y%m%dT%H%M%SZ).log"
+```
+
+Under Podman with the bundle, use
+`podman compose -f docker-compose.yml -f docker-compose.prebuilt.yml logs --no-color --timestamps monitor nginx`;
+for a worker, `docker compose -p synth-worker -f docker-compose.worker.yml logs --no-color --timestamps worker`.
+Saved files are never rotated or deleted, so remove old ones yourself. They hold what the
+log holds, including the setup code of an unclaimed monitor, so keep them where only the
+monitor's administrators can read them.
+
+**Keeping logs across a recreate with journald.** On a Linux host running systemd, the
+runtime can send the logs to the system journal instead, where they outlive the container.
+Put this in a file beside the compose files, for example `docker-compose.journald.yml`:
+
+```yaml
+services:
+  monitor:
+    logging:
+      driver: journald
+  nginx:
+    logging:
+      driver: journald
+```
+
+Add `-f docker-compose.journald.yml` after the other `-f` options of every compose command
+(from the repository: `docker compose -f docker-compose.yml -f docker-compose.journald.yml ...`),
+then recreate the containers. From then on:
+
+- `docker compose logs` shows only the current container's log. Read earlier ones from the
+  journal, which needs root or membership of the `systemd-journal` or `adm` group:
+  `journalctl CONTAINER_NAME=<container> --since "2 days ago"`, where `<container>` is
+  the name `docker compose ps` shows, such as `synth-monitor-monitor-1`. Rootless Podman
+  writes to the user's own journal instead: `journalctl --user CONTAINER_NAME=<container>`.
+- The journal outlives a reboot only when it is stored on disk: `Storage=persistent` in
+  `/etc/systemd/journald.conf`, or the default `auto` with a `/var/log/journal` directory.
+- The journal's limits apply instead of the 50 MB cap. By default it keeps up to 10% of
+  its file system, at most 4 GB, for all of the host's logs together; `SystemMaxUse=` in
+  `/etc/systemd/journald.conf` changes that.
+- A host without a systemd journal cannot start the containers with this file.
+
+Podman, when it is given no driver, uses journald where the journal is available. The
+compose files name json-file, which replaces that default; the file above restores it.
+
+**On Kubernetes or OpenShift** (the Helm chart), the kubelet stores and rotates container
+logs under the cluster's settings, and the chart sets none. `oc logs --previous` reads a
+restarted container's last log; a pod replaced by an upgrade takes its log with it unless
+the cluster forwards logs to a log store.
+
+## Reporting a problem
+
+Support's first request is always the same: the logs, the versions and the configuration.
+Send them as one **support bundle**: an archive with every known secret removed, checked for
+them before it is written.
+
+**Start with the Deployment page.** An Admin finds a *Support bundle* section on the
+Deployment page, on an all-in-one monitor or a control plane. Choose whether to
+replace test names and host names, press **Build support bundle**, and download the archive
+when it is ready, about 6 minutes later. Monitoring carries on meanwhile. The archive is kept
+for 24 hours, and the start and every download are recorded in the account history.
+Operators and Viewers do not see the section.
+
+**Use the host script when the page is not enough.** The page's bundle holds what the
+monitor itself can see, and only the log lines the server has kept in memory since it last
+started. It cannot hold container state, image digests, the compose files or the full
+container log. Sign-in, directory and vault problems need that log, because the start-up
+lines and the directory and vault clients' lines are printed straight to the container's
+output and never reach the page's buffer. For those, and when the web UI is down, run
+`synth-support-bundle.sh` on the host. It ships in the deploy zip under `scripts/support/`:
+
+```bash
+./synth-support-bundle.sh                    # Docker or Podman, from the compose directory
+./synth-support-bundle.sh --worker           # on a worker's host
+./synth-support-bundle.sh --kube --release <release> --namespace <namespace>   # the Helm chart
+```
+
+It prints the archive's path when it is done. On a monitor image older than the support
+bundle it writes nothing and stops: upgrade first, and until then send what `synth-diag.sh`
+collects. **Read the files before you send them.** The
+bundle removes secrets, not names: test names, host names, addresses and email addresses
+stay unless you ask for them to be hidden. What each file holds, every option, what is never
+included and what can still be there are in the
+[Support scripts reference](../reference/support-scripts.md#the-support-bundle).
+
+**On a monitor that requires API tokens**, the bundle's performance sample cannot time
+`/api/monitor/status` without one, and records it as *not sampled*. Run from the host,
+`synth-support-bundle.sh` and `synth-diag.sh` take a token from the `SYNTH_API_TOKEN`
+environment variable, never as an argument, which other users on the host could read.
+On Kubernetes and OpenShift (`--kube`) the bundle cannot pass the token into the pod, so
+it records monitor status as *not sampled* there.
+A bundle started from the Deployment page always records *not sampled* for that route.
+
+```bash
+read -rs SYNTH_API_TOKEN && export SYNTH_API_TOKEN   # paste the token; it is not echoed
+./synth-support-bundle.sh
+```
+
+A *Skylar One polling* token is enough. The token is sent only to the monitor and written
+to no file, and the bundle removes anything shaped like a token from every file it holds.
+
 ## My monitor is slow, why?
 
 If pages load slowly, the Skylar One Monitor Health app times out, gaps appear in the
-Skylar One series at the same moments, or the monitor stalls around 02:00, the monitor's own
+Skylar One series at the same moments, or the monitor stalls at a regular time, the monitor's own
 log usually says why. Every process (all-in-one, control plane and each worker) writes a
 summary line a minute, and an extra line at once for anything that takes a second or more.
 Telemetry is on by default; the line format is in the
@@ -602,7 +771,7 @@ Telemetry is on by default; the line format is in the
 The quickest way to read it is the diagnostics script. Run `synth-diag.sh` on the host
 and open `summary.txt` in what it collects: its telemetry section lists the five worst
 minutes, the slowest database operations and jobs, every missed cron tick and every event
-line. Send the whole archive to support. Both support scripts ship in the deploy zip under
+line. Send the whole archive to support. The support scripts ship in the deploy zip under
 `scripts/support/`; see the [Support scripts reference](../reference/support-scripts.md). On
 an image before v0.26.2, `synth-db-tune.sh` fixes the two known database stalls with the
 monitor running. To read the log yourself, pick out the lines that hold `synth_telemetry`.
@@ -614,7 +783,7 @@ monitor running. To read the log yourself, pick out the lines that hold `synth_t
 | `loop` (`mean_ms`, `p99_ms`, `max_ms`) | How late the monitor ran its own work | A high `max_ms` is a stall: for that long the monitor did nothing else, and every page and poll waited. Look for a `db` or `job` event at the same time. A high `mean_ms` or `p99_ms` means it is busy all the time |
 | `db.ops` | Time per named database operation, with how many took 100 ms or more (`slow`) | An operation with a high `max_ms` or `total_ms` is what held the monitor. A `queries.<method>` name is a database query; `outbox.` and `workerState.` are a worker's or runner's own files. The name says which part of the code to ask support about |
 | `db.files` | Size of each database file and its write-ahead log | A `wal_bytes` that keeps growing means the log is not being checkpointed, which usually means a long read or write is holding it open |
-| `jobs` | The nightly retention delete, its chunks and the statistics refresh, and on a control plane the 30-second placement and dispatch sweep | A long `retention.delete` is the nightly cleanup holding the database; the `db` event for `queries.cleanupOldData` names the chunk. A slow `placement` or `dispatch.sweep` delays assigning tests to workers |
+| `jobs` | The nightly retention delete, its pieces and the statistics refresh, and on a control plane the 30-second placement and dispatch sweep | A long `retention.delete` is normal: the nightly cleanup works in small pieces with a pause after each, and can take an hour or more on a large monitor. Each `retention.chunk` should stay well under 100 ms; a slow one writes a `db` event naming the kind of history it was deleting (`queries.deleteOldRuns`, `queries.deleteOldLogsInRange` and so on). A slow `placement` or `dispatch.sweep` delays assigning tests to workers |
 | `sched.late_start`, `sched.queue_wait` | How late scheduled runs started, and how long they waited for a slot | Late starts after a stall are the stall's cost. Long queue waits with `skipped_at_capacity` above 0 mean the concurrency cap is full ([Capacity](#capacity)) |
 | `sched.missed_ticks` | Scheduled runs the cron library dropped because the monitor woke a second or more late | Any value above 0 is a run that never happened and left no run record. Each has a `missed_tick` event naming the test and the time. It follows a stall |
 | `sched.skipped_*`, `in_flight`, `queued` | Runs skipped, running and waiting | Skips at capacity mean the cap is too low for the schedule; `queued` that stays above 0 means runs wait for a slot |
@@ -637,7 +806,7 @@ before telemetry, or a log that was not collected) or `telemetry on, but no tele
 
 Telemetry costs little, but you can turn it off by
 setting `SYNTH_TELEMETRY=off` and restarting; the monitor then measures nothing and writes no
-telemetry lines, and its startup line says `Telemetry: off`. `SYNTH_TELEMETRY_EVENT_MS` (default
+telemetry lines, and its startup line and hourly configuration line say `Telemetry: off`. `SYNTH_TELEMETRY_EVENT_MS` (default
 1000) is how long a database operation, job or stall must last to get its own line, and
 `SYNTH_TELEMETRY_SLOW_MS` (default 100) is what counts as `slow` in the minute line. Each
 process logs the values in force when it starts. See [Chapter 8](08-reference.md).
@@ -671,6 +840,29 @@ the derived cap does not use; raise `MAX_CONCURRENT_RUNS` if you need it.
 
 The **Deployment** page's *Concurrent runs* row shows the cap, where it came from, how many
 runs are going and waiting now, and how many scheduled runs were skipped in the last day.
+
+**Spreading starts.** Schedules fire on clock boundaries, so the monitor moves each test's
+start a fixed number of seconds past its tick, worked out from the test and the same every
+time. By default (`START_SPREAD=wide`) starts are spread over each test's whole interval,
+at most 5 minutes. Measured with 700 five-minute tests of about 30 s each, the monitor ran
+about 67 runs at once on average and peaked at 78. With `START_SPREAD=narrow` every start
+is within 2 minutes of its tick (and half the interval), so every five-minute test starts in
+the first 2 minutes of each 5: the same tests peaked at 188, and runs waited for a free
+place. So with `wide` the cap (or the number of workers) can be much lower. Choose `narrow`
+only if something reads a run's start time as the schedule's time and cannot allow a few
+minutes. What `wide` means:
+
+- A test on a longer schedule starts up to 5 minutes after its time instead of 2.
+- SLO coverage waits 10 minutes, not 7, before it expects a tick's run.
+- Changing the setting moves every test's start second once. The run after the change
+  comes sooner or later than one interval after the last; after that the gap is exactly the
+  interval again. Upgrading from a release before `wide` was the default, with
+  `START_SPREAD` unset, is such a change.
+- On a control plane, set it on the control plane only and restart it; each worker picks it
+  up at its next check-in and reschedules its tests. A worker from a release before the
+  setting existed keeps the narrow spread, and failed runs from it are then paired with the
+  wrong slot in *Where else it passes*: upgrade the workers in the same window as the
+  control plane, or set `START_SPREAD=narrow` on the control plane until they are.
 
 | Typical test | Duration |
 |---|---|
@@ -728,539 +920,12 @@ shows it as a [monitor problem](#monitor-problems), not as an application failur
 
 ## Control plane and workers
 
-One monitor runs every test itself. A larger deployment can split the work: a **control
-plane** keeps the web UI, sign-in, test definitions, history and everything SL1 polls, and
-runs no test; **workers** run the tests and send their results to it. SL1 polls only the
-control plane, so its devices, Dynamic Applications and alerts are the same as for a single
-monitor.
-
-Workers also let one test run from more than one place. To tell a broken application from
-a broken network path, run it from inside your network and from outside: see
-[Is it the application, or our network path?](#is-it-the-application-or-our-network-path).
-
-### The three roles
-
-One image serves all three. `SYNTH_ROLE` chooses which one a container is:
-
-| `SYNTH_ROLE` | What the container does |
-|---|---|
-| unset, empty or `all-in-one` | The monitor as it has always been: UI, scheduler and tests in one container |
-| `control-plane` | UI, sign-in, definitions, history, the SL1 endpoints and the worker API. It runs no test. The 02:00 cleanup runs here |
-| `worker` | Runs the tests its control plane assigns it. It has no UI and no sign-in, answers only a health check on its port, and never opens the control plane's database |
-
-An unknown role, or a worker missing a required setting, stops the container at start-up
-with every reason listed.
-
-### Enrolling a worker
-
-1. On the control plane's **Deployment** page, an Admin issues a **join token** for the
-   location the worker runs at, picked from the locations listed there (see
-   [Locations](#locations)). Its labels are that location's keys, which every worker
-   enrolled with the token keeps. The token is shown once. The page also shows the fingerprint of the control plane's
-   certificate, or the `openssl` command for reading it.
-2. Start the worker with these variables, plus the credential variables its tests read
-   (and the `VAULT_*` settings if its tests fetch credentials from CyberArk):
-
-   | Variable | Value |
-   |---|---|
-   | `SYNTH_ROLE` | `worker` |
-   | `SYNTH_CONTROL_PLANE_URL` | The control plane's `https://` address. Plain HTTP is refused |
-   | `SYNTH_JOIN_TOKEN` | The join token |
-   | `SYNTH_CONTROL_PLANE_CA` or `SYNTH_CONTROL_PLANE_FINGERPRINT` | A PEM CA bundle the control plane's certificate chains to, or that certificate's SHA-256 fingerprint. One of them is required; no setting turns the check off |
-
-3. The worker exchanges the token once for a credential of its own, kept as
-   `worker-credential.json` on its volume, and then reports every 15 seconds. It restarts
-   without the token. Every replica of one worker deployment can share a token. Revoking a
-   token stops new enrollments with it and does not affect workers already enrolled.
-
-A worker tells the control plane the **names** of the credential variables it holds, and
-whether it has a vault client, never their values. The Deployment page shows them.
-
-**Where a test runs.** A test is placed on a worker that:
-
-- is at the test's location. That is the test's `location=` label, which an Admin sets on
-  the test's page beside its groups (or on the draft before it goes live), or the
-  **default location** when the test has none. The default location is the first location
-  any worker reports, and it never moves on its own, so a worker at a second location runs
-  only tests labelled for it. A test at more than one location is placed at each of them
-  on its own ([A test at more than one location](#a-test-at-more-than-one-location));
-- is in the test's zone, when the test has a `zone=` label;
-- supplies every credential the test declares that has no stored value. A name fetched
-  from the vault needs a worker with a vault client.
-
-**A test must declare its credentials to be placed**: its variable list, or `[]` when it
-reads none. A test with no declared list is never placed on a control plane. A test no
-worker can run is **unplaceable**: nothing runs it, nothing is recorded as a failure, and
-the Deployment page's *Placement* row lists it with the reason. Tests are spread over the
-eligible workers by how many each holds. A test moves from one connected worker to another
-only after its run in flight has ended and its results are delivered.
-
-### Locations
-
-On a control plane, a **location** is a geo location and, optionally, a network there,
-such as *Frankfurt* or *Frankfurt / DMZ*. Admins manage them on the **Deployment** page:
-
-- **Create** a new geo (with a network, or without), or a network at an existing geo.
-- **Rename** a geo (every network there shows the new name) or a network. A location cannot
-  be deleted.
-
-Each location has a fixed key, which is what join tokens, workers, tests and placements
-carry. A rename changes only the name shown everywhere, so no worker re-enrolls and no
-test moves. A test runs at one network, or at **any network** at a geo. The join-token
-form and the test's location editor offer only locations that exist; the API refuses a key
-no location has.
-
-The upgrade that adds locations creates one for each location and zone already in use,
-named after its own value. Rename them to something readable afterwards.
-
-A location's name becomes part of a Skylar One device name when a test is added there
-([A test at more than one location](#a-test-at-more-than-one-location)), so a name may not
-contain `&`, `#`, `%` or `+`, and a rename that would make such a device name longer than
-128 characters is refused. The Deployment page lists older names that hold one of those
-characters. A rename keeps the former name, so a Skylar One device that still carries it
-keeps collecting.
-
-### A test at more than one location
-
-A test runs from one location, its **home location**: the location in its labels, or the
-default location. On a control plane an Admin can add more, and the test then runs at each
-of them, on a worker there, on its own schedule. The locations' runs of one scheduled slot
-start within seconds of each other.
-
-**Adding and removing.** On the test's page, the **Locations** panel lists each location
-the test runs from, home first, with its state (*Passing*, *Failing*, *Worker lost*,
-*Stale*, *Unplaceable*, or *No runs yet*), which worker holds it and its newest run.
-Admins choose a location and press **Add location**, or **Remove** beside one (also
-`POST`/`DELETE /api/tests/:name/locations`). A new location reads *No runs yet* until a
-worker there takes the test. The rules:
-
-- **A test cannot hold a geo-only location and a network at the same geo.** A geo-only
-  location, such as *London*, runs at any network there, so it would overlap *London /
-  Outside*. When the home is the geo, the refusal asks you to **narrow the home to a
-  network first**.
-- **The home's location can change only while it is the test's only location**, with the
-  location editor beside its groups. Its Skylar One device stays where its history is.
-- **A test's last location cannot be removed.**
-- **Removing the home location** is allowed while another remains. The panel asks first:
-  the home's Skylar One device stays and collects nothing, and the home stays listed as
-  *Removed* with **Add back**. While it is removed, a code change's test run runs at the
-  earliest-added location left. Adding it back makes it the home again.
-- **Removing a location** stops the test's runs there and keeps the runs it already made.
-- **The name `<test> @ <location>` must fit in 128 characters**, because it becomes that
-  location's Skylar One device name. The refusal names the limit. It must also differ
-  from every group and test name by more than punctuation and case, or Skylar One would
-  collect that group or test instead; the refusal names which.
-
-**Each location is placed on its own.** A location needs a worker there that supplies
-every credential the test declares; one that has none reads *Unplaceable* with the reason
-and the other locations keep running. One worker never holds two locations of the same
-test. A lost worker opens a monitor gap at its location only.
-
-**Where else it passes.** When a run fails, the monitor records what each of the test's
-other locations' runs from the **same scheduled slot** did: **passed**, **failed**,
-**could not test** (the monitor itself failed there), **waiting** (its run is not stored
-yet) or **no result** (none within one of the test's intervals). A Run now failure is
-compared with the other locations' runs from the same press. The failure's run page shows
-this under *At the test's other locations*, beside the likely cause, with each location's
-current name and its run, linked while the run is kept. It is recorded when the failure
-is stored, so an old failure still shows what the other locations did at the time, not
-what they do today. Waiting changes to the real result as soon as it arrives, and to *no
-result* once the interval has passed; after that it never changes. It is a fact beside
-the likely cause and never changes it, or any figure.
-
-**Where the monitor shows it:**
-
-- **Overview tiles and the Tests list** show the worst location, and how many locations
-  are in that state: *failing from 1 of 2 locations*.
-- **The Runs tab** has a *Location* column and a filter by location.
-- **The Failures list** names each failure's location.
-- **The Performance tab's** Apdex and Web Vitals figures are the home location's; a line
-  under them names the other locations.
-- **Traces** are kept two per test **at each location**: a failure at one location never
-  replaces another's.
-- **SLOs** count every location ([How the figures are counted](#how-the-figures-are-counted)).
-- **Skylar One** has a device per location
-  ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
-
-An all-in-one monitor offers no extra locations, and a test at one location looks as it
-always did.
-
-### Run now, test runs and change trials
-
-On a control plane these are sent to a worker, which starts them on its next report
-(within 15 seconds). The attempt is on **Activity** from the moment it is sent.
-
-- **Run now** and a code change's test run go to the worker that holds the test, never to
-  another, so they cannot overlap its scheduled run.
-- **Run now of a test at more than one location** goes to the worker at each location,
-  and the message says where it was sent, where a run was already in progress, and where
-  no worker could take it and why. A code change's test run goes only to the home
-  location's worker (while the home is removed, the earliest-added location's).
-- A draft's test run goes to a worker that the draft's labels and declared credentials
-  make eligible.
-
-When no worker can take it, the request is refused with the reason, for example that the
-worker holding the test is not connected. Nothing is queued: try again once a worker is
-connected. A **disabled test** is held by no worker, so it cannot be Run now on a control
-plane; enable it first. A run that no worker picks up within **30 seconds** is closed with
-that reason and never runs later. A run a worker took and did not report within 10 minutes
-is closed as unreported; if its result arrives later, it replaces that. If the worker
-itself cannot start it, because its own run of the test is in progress or it is at its
-concurrency cap, the attempt is closed with that reason.
-
-A code change whose test run passes goes live, as on a single monitor.
-
-### Failure traces from a worker
-
-A worker keeps its failure traces on its own volume, two per test as described in
-[Failures, screenshots and traces](#failures-screenshots-and-traces). The control plane
-never stores one. **Download trace** asks the worker for it: the page says it is fetching
-the trace, the worker sends it on its next report, and the download then starts. The
-control plane holds it in memory only until it is downloaded, **once**, or for an hour,
-whichever comes first; to get a second copy, ask again. Two other answers end the wait:
-
-- **The worker is offline**: the worker keeping the trace is not connected. Try again
-  when it is.
-- **No longer available**: the worker was revoked, its lease ran out, or it no longer
-  has the file.
-
-### Reading the Deployment page
-
-On a control plane the Deployment page adds a *Workers* row, a *Placement* row (with the
-default location and every unplaceable test) and a **Worker status** table, visible to
-every signed-in user: each worker's name, state, location, how many tests it holds, how many
-it still holds results for, the credential names it reported (and `vault client`), and its
-last report. Its *Endpoint checks* row lists every location's backup resolvers and warns,
-under *Not checked at*, about each location where an endpoint is due a check and no present
-worker checks endpoints (a worker on an older release, or none there).
-
-| State | Meaning |
-|---|---|
-| connected | Reported in the last minute |
-| buffering | Connected, and still delivering results it kept while it could not |
-| quiet | No report in the last minute. Its tests stay with it until its lease runs out |
-| lost | Its lease ran out. Its tests move to another worker, or wait for one |
-| never synced | Enrolled, and has not reported yet |
-| departed | Shut down on purpose and released its tests |
-| revoked | Revoked by an Admin |
-
-Admins also see the locations ([Locations](#locations)), the join-token form, the tokens issued, and the enrolled workers with a
-**Revoke** button. A *Location names Skylar One cannot take* row lists any location whose
-name holds `&`, `#`, `%` or `+`.
-
-Tester health (`/api/monitor/status`) has seven more details on a control plane. None
-of them carries a worker's name, labels, zone, address or credential names; those appear
-only on the Deployment page.
-
-| Detail | State | Meaning |
-|---|---|---|
-| `unplaceable` | `stale` | No worker can run the test. Reported at once, not after two intervals. The *Placement* row says why |
-| `worker_lost` | `stale` | The test is late because its worker stopped reporting |
-| `awaiting_worker` | `ok` | For 32 minutes after the control plane starts, the test's worker has not reported yet, or is still delivering what it kept. Not late yet |
-| `lease_lapsed` | `monitor_failure`, or `stale` when it is why the test is late | The worker lost contact with the control plane long enough to stop running the test for a while |
-| `buffer_overflow` | `monitor_failure`, or `stale` | The worker dropped results it could not deliver (more than 45 minutes or 1 GB of them), so runs from that stretch are lost |
-| `vault_blocked_on_worker` | `vault_unreachable` | The test's latest attempt ran on a worker that could not get its credentials from the vault. Check that worker's vault client. The vault alert fires on it as before |
-| `location_removed` | `ok` | The test's home location was removed while it runs from others. Its row stays so its Skylar One device keeps its history |
-
-For a test at more than one location, each location has its own row, judged from that
-location's runs and worker: the home's row under the test's name, and each added
-location's as `<test> @ <location>`.
-
-The full meanings are in the Monitor Health application's definition,
-[`sl1-monitor-health-app.yml`](../sl1-monitor-health-app.yml).
-
-### When a worker or the control plane is lost
-
-**A worker stops reporting.** Its tests stay with it for its lease: 30 minutes from its
-last report, plus a 2-minute margin, so **about 32 minutes**. Meanwhile it shows as quiet,
-and a test that falls two intervals behind reads `stale` with `worker_lost`. If the worker
-reports again within the lease, it keeps its tests. Otherwise they move to another
-eligible worker, or wait until there is one. The time from the worker's last report until
-the test is given to another worker is recorded as a **monitor gap**: it is listed on **Activity** and the
-test's **Runs** tab, lowers SLO coverage but never availability, and raises no application
-alert.
-
-**The control plane stops.** SL1's polls fail while it is down, as they would for a single
-monitor. The workers keep running their tests on the assignments they last received and
-keep the results, for up to 30 minutes: a worker stops a minute before its lease runs out
-and records the rest as a gap (`lease_lapsed`). When the control plane is back, the workers
-deliver what they kept, and each run lands in history at the time it ran. For up to 32
-minutes after the control plane starts, a test whose worker has not caught up reads `ok`
-with `awaiting_worker`, never `stale` for that reason. A worker keeps at most 45 minutes or
-1 GB of undelivered results; beyond that it drops the oldest (`buffer_overflow`).
-
-**Retiring a worker: drain it, then revoke it.**
-
-1. Stop the worker gracefully, with a stop timeout long enough for a run to finish, about
-   6 minutes (for example `docker stop -t 360 <worker container>`). It stops scheduling,
-   lets its runs in flight end (at most 5 minutes), delivers its results for up to 30
-   seconds and then tells the control plane it is leaving. Every test it held moves at
-   once, with no gap, and the Deployment page shows it as departed. If it could not deliver
-   everything, it does not announce that it is leaving, and its tests wait out its lease.
-2. Then **Revoke** it on the Deployment page, so its credential can never be used again.
-
-Revoking a worker that is still running refuses its next request, but its tests still
-wait out its lease, and that time is a monitor gap. A worker restarted gracefully for an
-upgrade releases its tests in the same way and is given tests again when it reports.
-
-### Converting an all-in-one monitor
-
-A monitor that runs everything itself can become a control plane. Its database is kept,
-so its URLs, accounts, tests, history and SL1 devices are unchanged.
-
-1. Describe the workers you plan to enroll in a file the container can read, for example
-   `data/plan.json` on the host, which is `/data/plan.json` inside the container. Each
-   worker has the labels its join token will carry, the credential variable names it will
-   hold (names, never values) and whether it will have a vault client:
-
-   ```json
-   [
-     { "name": "london-1", "labels": ["location=London", "zone=a"],
-       "credentials": ["SHOP_USER", "SHOP_PASSWORD"], "vault": false }
-   ]
-   ```
-
-2. Run the pre-flight:
-
-   ```bash
-   docker compose exec monitor node dist/cli/split.js preflight --workers /data/plan.json
-   ```
-
-   It lists, by test or draft, everything that would stop the split working: a test with
-   no declared credentials; a test with no location label when the planned workers are at
-   more than one location; no planned worker at a test's location and zone, or none that
-   supplies its credentials; a spec that cannot be read, or that imports a file beside it
-   other than the monitor's fixtures (a worker receives only the spec file); a code change
-   waiting for its test run; a draft test run in progress. It also notes the specs read
-   from the host's `tests/` folder, which are sent to workers as code from then on.
-   Without `--workers`, it lists the credential names each test needs a worker to supply.
-   It exits 1 while anything blocks.
-3. Fix what it lists, and run it again until nothing blocks.
-4. Convert:
-
-   ```bash
-   docker compose exec monitor node dist/cli/split.js convert --workers /data/plan.json
-   ```
-
-   It runs the pre-flight again and refuses if anything blocks. Otherwise it backs up the
-   database beside it, as `backup-before-split-<time>.db`, and prints the remaining steps.
-   **It changes no row.**
-5. Set `SYNTH_ROLE=control-plane` in `.env` and recreate the monitor
-   (`docker compose up -d --force-recreate monitor nginx`). Every test reads unplaceable
-   until a worker can run it.
-6. On the Deployment page, issue a join token for each location (and zone) you planned.
-7. Start the workers ([Enrolling a worker](#enrolling-a-worker)).
-8. Check the Deployment page: every worker connected, and no unplaceable test left.
-
-On the Podman bundle, use `podman compose -f docker-compose.yml -f
-docker-compose.prebuilt.yml exec monitor node dist/cli/split.js …`. Like the account
-command, it refuses to run as root and refuses a database from a different build than its
-own.
-
-**To roll back**, stop the workers and the monitor, put the backup back as
-`data/synth-monitor.db`, remove `SYNTH_ROLE` (or leave it unset) and start the monitor. It
-runs every test itself again. Runs recorded since the conversion are not in the backup.
-
-**Skylar One with PowerPack v0.12.** On an all-in-one monitor every test sits under the one
-location its Admin named (or *This monitor*). After the conversion each test sits under its
-real location on the control plane, so its device moves once more. It keeps its unique
-identifier, so SL1 moves it rather than making another. The old location devices are left
-empty ([Devices left behind](04-connecting-skylar-one.md#devices-left-behind)). The all-in-one
-location name is not carried across: on a control plane each location is named on its
-own. Until a test's location is known (no location label, and no default location before
-the first worker reports), it sits under a location device named *This monitor*.
-
-Before you start, an all-in-one monitor's Deployment page has a **Ready for workers** row.
-It says whether anything stored in the database would block the split. It does not read the
-spec files or know your planned workers, so run the pre-flight as well.
-
-### Packaging a split deployment
-
-- **Control plane:** one replica only (on Kubernetes or OpenShift, the Recreate
-  strategy), with its database on block storage, not NFS, and backed up with SQLite's
-  `VACUUM INTO` or the online backup in [Retention and storage](#retention-and-storage).
-- **Workers:** one volume each (a StatefulSet on Kubernetes or OpenShift), holding the
-  worker's credential, its state and the results it has not yet delivered. Give each a
-  termination grace period of about 6 minutes, so a run in flight can finish and its
-  results be delivered before the worker leaves.
-- **Every container:** shared memory for Chromium, and the PID and memory limits the
-  concurrency cap is derived from ([Capacity](#capacity)).
-- **A worker on a plain Docker or Podman host:** `docker-compose.worker.yml`, beside the
-  other compose files, defines one `worker` service with all of the above: its own volume,
-  `init`, a PID limit, shared memory and a stop grace period longer than a run. It has no
-  nginx and no ports. Start it as its own compose project, so it can share a host with a
-  control plane started from `docker-compose.yml`:
-
-  ```bash
-  docker compose -p synth-worker -f docker-compose.worker.yml up -d worker
-  ```
-
-  It reads `SYNTH_CONTROL_PLANE_URL`, `SYNTH_JOIN_TOKEN` and
-  `SYNTH_CONTROL_PLANE_FINGERPRINT` (or `SYNTH_CONTROL_PLANE_CA`, a path inside the
-  container to a CA bundle you mount with an override) from the shell or a `.env` beside
-  it, and runs the same image as the control plane: build it from a clone of the
-  repository, or load the release's images first. With Podman, use `podman compose` with
-  Docker Compose as the provider, as for the monitor (`PODMAN-DEPLOY.md`). Add the
-  credential variables its tests read to the file's `environment`, or with an override.
-
-### Is it the application, or our network path?
-
-A test fails. Is the application down, or is something between your users and the
-application broken: public DNS, a firewall, the load balancer, the certificate the
-internet is served? Run the same test from inside your network and from outside it. When
-it fails from one and passes from the other, the application is up and the path is
-broken, and the Skylar One event says so before anyone opens a trace.
-
-This walkthrough sets that up with a control plane and two workers, and one test,
-*Checkout*, at both locations.
-
-```mermaid
-flowchart LR
-  subgraph inside["Your network"]
-    CP["Control plane<br/>(UI, history, SL1 endpoints)"]
-    WI["Worker: London / Inside"]
-    COL["SL1 collector"]
-  end
-  subgraph outside["Outside: a small cloud host"]
-    WO["Worker: London / Outside"]
-  end
-  APP["The application"]
-  WI -->|outbound 443| CP
-  WO -->|"outbound 443, through a rule<br/>for this address only"| CP
-  COL -->|polls 443| CP
-  WI --> APP
-  WO --> APP
-```
-
-**Before you start:**
-
-- [ ] A control plane: a monitor started with `SYNTH_ROLE=control-plane`, either new or
-      [converted](#converting-an-all-in-one-monitor), with `SYNTH_PUBLIC_URL` set.
-- [ ] Two worker hosts with Docker, or Podman with Docker Compose as its provider: one
-      inside your network, one outside it (a small cloud host is enough). Each needs the
-      monitor's image: a clone of the repository, which builds it, or the release's images
-      loaded, plus `docker-compose.worker.yml`.
-- [ ] The credential variables *Checkout* declares, for both workers. Both locations sign
-      in with the same credentials (see the usual mistakes below).
-
-**1. Create the two locations.** On the **Deployment** page, create the geo *London* with
-the network *Inside*, then the network *Outside* at *London*. Use your own names: they
-appear in Skylar One device names and events.
-
-**2. Narrow the test's home to a network.** On *Checkout*'s page, set its location to
-*London / Inside* while it is the test's only location. A test with no location runs at
-the default location, which is a geo, and a geo-only home cannot be joined by a network at
-the same geo. *London / Inside* is now its **home location**: the test's existing Skylar
-One device stands for it.
-
-**3. Start the inside worker.** On the Deployment page, issue a join token for *London /
-Inside*, and note the fingerprint shown with it. On the inside host, beside
-`docker-compose.worker.yml`, write a `.env`:
-
-```bash
-SYNTH_CONTROL_PLANE_URL=https://synth.example.internal
-SYNTH_JOIN_TOKEN=sjt_…
-SYNTH_CONTROL_PLANE_FINGERPRINT=…
-SHOP_USER=…
-SHOP_PASSWORD=…
-```
-
-and an override that hands the test's credentials to the container, `worker-credentials.yml`:
-
-```yaml
-services:
-  worker:
-    environment:
-      - SHOP_USER=${SHOP_USER}
-      - SHOP_PASSWORD=${SHOP_PASSWORD}
-```
-
-Then start it:
-
-```bash
-docker compose -p synth-worker -f docker-compose.worker.yml -f worker-credentials.yml up -d worker
-```
-
-The Deployment page lists it as *connected* within 15 seconds, with the credential names
-it holds.
-
-**4. Open a path for the outside worker, and only for it.** A worker only ever connects
-**outbound** to its control plane, on 443; nothing connects to a worker. So the outside
-worker needs one rule: the control plane's 443 **open to that worker's source address
-only**, on your firewall or security group. In the same change, set the **collector
-allowlist** in `nginx/nginx.conf` (the `geo $sl1_allowed` block: your collectors' CIDRs,
-then `default 0`; [Chapter 7](07-security.md#what-is-exposed-and-to-whom)), so the new
-address can reach the worker API and sign-in, but not the SL1 results feed.
-
-**5. Start the outside worker.** Issue a join token for *London / Outside* and start the
-worker exactly as in step 3, with `SYNTH_CONTROL_PLANE_URL` set to the address the outside
-host reaches the control plane by.
-
-**6. Add the location.** On *Checkout*'s page, in the **Locations** panel, choose *London
-/ Outside* and press **Add location**. It reads *No runs yet* until the outside worker
-takes the test, within about 15 seconds, and runs from the next scheduled slot, in step
-with the inside run.
-
-**What success looks like.**
-
-- **In the monitor:** the Locations panel lists *London / Inside* (home) and *London /
-  Outside*, each *Passing*, with its worker and its latest run. The Runs tab's *Location*
-  column shows both. The Overview tile reads as before: nothing is wrong.
-- **In Skylar One**, after the next discovery: *Checkout* (the home location) and
-  *Checkout @ London / Outside*, each collecting its own steps, and a Monitor Health row
-  for each. With PowerPack v0.12 they sit under *London / Inside* and *London / Outside*
-  location devices ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
-
-**What a failure at one location looks like.** Say the public DNS record breaks. The
-outside run fails; the inside run, which resolves through your own DNS, passes.
-
-- **In the monitor:** the *Checkout* tile reads *failing from 1 of 2 locations*, and the
-  Locations panel shows *London / Outside* as *Failing*. The failure's run page shows the
-  likely cause, *the name lookup failed on shop.example.com*, and under *At the test's
-  other locations*, *London / Inside — passed*, with the time of its run from the same
-  slot.
-- **In Skylar One:** after its second failure in a row, *Checkout @ London / Outside*
-  raises *transaction failed*:
-
-  ```text
-  Checkout... - dns ERR_NAME_NOT_RESOLVED - passes from London / Inside - https://synth.example.com/ui/t/12?location=loc-1%2Fnet-3
-  ```
-
-  *Checkout*, the inside device, stays clear.
-
-**Reading the comparison:**
-
-| The other location | What it points at |
-|---|---|
-| **passes from** | The application is up. The path from the failing location is broken: for the outside location, public DNS, the internet-facing firewall, load balancer or CDN, or the certificate served outside; for the inside location, internal DNS, a proxy or an internal firewall |
-| **also fails from** | The application, or something both paths share. Each failing location raises its own event; correlate them in Skylar One |
-| **could not test from** | The monitor failed at that location, so it says nothing about the application there. See [Monitor problems](#monitor-problems) |
-| **no result from** | That location made no run within one interval: its worker is lost or late. Its Monitor Health row and the Deployment page say why |
-
-For a moment after a failure, the other location can be *waiting*: its run from the same
-slot is not stored yet. The event leaves it out, and the message gains it a few seconds
-later, when it arrives.
-
-**The usual mistakes:**
-
-- **A geo-only home.** Adding *London / Outside* to a test whose home is *London* is
-  refused: narrow the home to *London / Inside* first (step 2). Every test that never had
-  a location has the default location, a geo, as its home.
-- **Forgetting that both locations sign in with the same credentials.** There is one set
-  per test, not one per location, and both runs sign in at about the same moment. An
-  application that allows one session per account can end one of them, which reads as a
-  failure at one location, and repeated failed sign-ins from either location can lock the
-  account for both. Use an account that allows concurrent sessions. And give **both**
-  workers the credential variables: a location whose worker lacks one reads *Unplaceable*,
-  naming the variable, and never runs.
-- **Publishing the control plane to the internet to reach the outside worker.** It is not
-  needed: the worker connects outbound. Open the control plane's 443 to that worker's
-  source address only, never to everyone, and set the collector allowlist in the same
-  change (step 4).
-- **Expecting one event for an outage seen from both places.** Each location's device
-  raises its own; the monitor never merges them.
-- **Reading the Performance tab as both locations.** Its Apdex and Web Vitals figures are
-  the home location's; the line under them names the others. SLOs count both.
+One monitor runs every test itself, and this guide assumes that shape. A larger deployment
+can split the work between a **control plane** (the web UI, history and everything SL1
+polls) and **workers** that run the tests, for more tests than one server carries or to
+test from several places under one web UI. SL1 sees no difference. How to enrol workers,
+place tests, read their health and convert an existing monitor is in
+[Scaling out: a control plane and workers](scaling.md).
 
 ## Retention and storage
 
@@ -1275,7 +940,7 @@ later, when it arrives.
 | Test definitions, drafts and their values, users, audit history | Until deleted. A draft's test runs go when it goes live or is deleted |
 | A test's kept code versions and waiting change | For the life of the test; deleted with it |
 
-Cleanup runs daily at **02:00** in the monitor's timezone. Everything lives under `./data`
+Cleanup starts daily at **02:00** in the monitor's timezone. It deletes in small pieces with a pause after each, so the monitor keeps answering Skylar One and its workers throughout; on a large monitor it can run for an hour or more. A backlog (after retention was off, or the monitor was down) is worked off at the same pace, over more than one night if need be, and a night's cleanup skips while the previous one is still running. Everything lives under `./data`
 on the host: the database `synth-monitor.db` plus `screenshots/`, `traces/`, `specs/`
 (uploaded spec files, stored as `uploads/<folder>/<name>.spec.ts`, and in `specs/_pending/`
 the code of a change waiting for its test run; cleanup never touches them) and `session.key`, the key that encrypts sign-in sessions. Uploaded specs
@@ -1305,7 +970,10 @@ with `docker compose rm -sf debug`.
 
 ## Upgrading
 
-1. Back up the database (above).
+1. Back up the database (above), and save the logs
+   ([Saving the logs](#where-logs-live-and-how-long-they-are-kept)). The upgrade recreates
+   the containers, which deletes their logs; the saved copy is the only record of the
+   monitor just before it.
 2. Get the new version:
    - **Docker, from the repository:** `git pull`, then `docker compose up -d --build monitor nginx`.
    - **Podman bundle:** follow
@@ -1349,7 +1017,7 @@ with `SYNTH_ROLE` unset it runs every test itself, and the worker and placement 
 empty. A worker keeps its own state in `worker/state.db` on its volume, at version 3,
 separate from any monitor database. Upgrade a control plane before its workers: it accepts
 its own worker protocol version and the one before it. To split a monitor after upgrading, see
-[Converting an all-in-one monitor](#converting-an-all-in-one-monitor).
+[Converting an all-in-one monitor](scaling.md#converting-an-all-in-one-monitor).
 
 **Renaming and locations (schema 29 and 30).** This release makes test names renameable
 (schema 29) and locations managed (schema 30). The upgrade keeps every existing test's name
@@ -1406,8 +1074,9 @@ classified after the fact. Read these before upgrading:
   ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)); step rows are
   unchanged. Skylar One keeps an open *transaction failed* event, replaces its message
   with the newest text, and still clears it on recovery (proven on 12.3 and 12.5).
-- **A host can reach an unauthenticated route.** The host a failed run was trying to reach
-  is now readable on `/api/results/latest` ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
+- **A host is readable on the results feed.** The host a failed run was trying to reach
+  is now readable on `/api/results/latest`, which answers without a session
+  ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
 - **Workers.** Upgrade the control plane before its workers, as always. A worker one
   release behind sends no cause, so its failures read *not recorded* until it is upgraded.
 
@@ -1436,8 +1105,8 @@ collecting unchanged. Read these before upgrading:
 - **New fields.** `step_label` on every row, `availability_24h_pct` on each whole-run
   row, `event_text` and the figures in percent on each SLO row, and `event_text` on each
   endpoint row ([Chapter 8 › The SL1 payload](08-reference.md#the-sl1-payload)).
-  PowerPack v0.12 collects them. Ids are readable without a session
-  ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
+  PowerPack v0.12 collects them. Ids are readable on the polled routes, which answer
+  without a session ([Chapter 7](07-security.md#what-is-exposed-and-to-whom)).
 
 Rolling back below v0.28.0 needs nothing: the older build sends name-keyed links again,
 and SL1 updates open events to them in the same way. A `/ui/t/<id>` link in an event
@@ -1534,6 +1203,65 @@ which does not repeat the first-group step. The older build sends none of the tr
 fields, so under PowerPack v0.12 every device below the root stops being discovered, and
 stays only while the vanish timeouts are off. Do not roll back a monitor that v0.12 polls.
 
+**v0.30.0** migrates the database to schema 35 and keeps PowerPack v0.12. Read the three
+notes below. Nothing has to change in Skylar One on the day you upgrade.
+
+**Scheduled starts spread across each test's interval (v0.30.0, no schema change).**
+`START_SPREAD` now defaults to `wide`: each test's start is spread over its interval, at
+most 5 minutes after its tick, instead of within 2 minutes. At 700 five-minute tests this
+lowered the peak from 188 runs at once to 78 ([Capacity](#capacity)). If you never set
+`START_SPREAD`, every test's start second moves once at the upgrade: the first run after
+it comes sooner or later than one interval after the last, and the interval is regular
+again from then on. A test on a longer schedule may start up to 5 minutes after its time.
+To keep the old behaviour, set `START_SPREAD=narrow`. **On a control plane**, upgrade the
+workers in the same window as the control plane, or set `START_SPREAD=narrow` on the
+control plane until they are upgraded: a worker from v0.29.0 or earlier keeps the narrow
+spread, and *Where else it passes* can pair its failed runs with the wrong slot.
+
+**A gentler nightly cleanup (v0.30.0, no schema change).** The 2 AM cleanup deletes in
+smaller pieces when the database is busy, finds orphaned screenshots and traces without
+reading every run, and refreshes the database's planner statistics in full only on Sunday
+nights (on other nights, only for tables whose size has changed a lot). On a large monitor
+the cleanup takes longer than before, and Skylar One's polls are answered promptly
+throughout.
+
+**API tokens (v0.30.0, schema 35).** This release adds deployment API tokens and a setting,
+**Require API tokens**, that closes the five routes Skylar One polls (the results feed,
+monitor status, SLOs, endpoints and run screenshots) to anyone without a session or a
+token ([Chapter 7](07-security.md#api-tokens)). It is switched on in stages:
+
+- **An upgraded monitor keeps answering Skylar One as before.** The upgrade adds the
+  tokens table empty and leaves the setting off, so nothing changes for Skylar One until an
+  Admin switches it on. The Deployment page's *Skylar One API* row warns meanwhile, with a
+  count of the calls answered without a token, and `/api/monitor/status` reports
+  `"api_tokens_required": false`. Move each monitor across in the order in
+  [Chapter 4](04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens):
+  token, credential, check, then require.
+- **A new install requires tokens from the start.** A monitor whose database is first
+  created on this release has the setting on. **So does a monitor whose data volume is
+  lost or recreated**: it starts on a new database, with the setting on and no tokens, and
+  Skylar One's polls are refused until an Admin creates a token and puts it in the
+  credential. Restoring the database from a backup brings back the setting and the tokens
+  as they were.
+- **A refused poll raises no event in Skylar One**: collection just stops. After any change
+  to tokens or the setting, check the Deployment page's *Refused calls* list.
+- **Skylar One's credential needs a username.** Skylar One sends the token only when the
+  credential's username is set too; any text will do
+  ([Chapter 4](04-connecting-skylar-one.md#step-2-point-a-credential-at-the-monitor)).
+- **The support bundle and `synth-diag.sh`** need a token to time `/api/monitor/status` on
+  a monitor that requires them ([Reporting a problem](#reporting-a-problem)).
+- **Workers need no upgrade for it.** Workers serve none of these routes, and there is no
+  worker protocol change.
+
+A later release will require API tokens on every monitor, and its upgrade notes will say
+so. Move your monitors to tokens before then.
+
+**Rolling back below schema 35 reopens the five routes.** An older build has no tokens: it
+ignores the tokens table and the setting, and answers the polled routes to anyone who can
+reach them, whatever the setting said. Skylar One keeps collecting, because an older build
+ignores the credential's username and password. Upgrading again brings back the tokens and
+the setting as they were.
+
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops
 reaching SL1.
@@ -1577,7 +1305,10 @@ stay in its `outbox/` folder, never sent.
 
 Monitoring stops only for the few seconds the container takes to restart. SL1 sees at most
 one missed poll. To confirm SL1 is collecting again, check that
-`/api/results/latest?group=<group>` returns steps, not only that `/api/health` answers.
+`/api/results/latest?group=<group>` returns steps, not only that `/api/health` answers. On
+a monitor that requires API tokens, send the token as Skylar One does
+(`curl -k -u skylar:<token> …`), and check that the Deployment page's *Refused calls* list
+holds nothing new from your collectors.
 
 ### Upgrading to built-in accounts
 
@@ -1590,8 +1321,10 @@ reached. Read this before upgrading one that ran without sign-in, or with a dire
   [Chapter 3](03-installing-the-monitor.md#claim-the-monitor), then create accounts for
   the people who used it. The code changes on every restart, and until the monitor is
   claimed anyone who can read its logs can claim it, so do this straight after the upgrade.
-- **SL1 needs no change.** The results feed, monitor status, screenshots and the health
-  check stay reachable without credentials. Dynamic Applications keep collecting.
+- **Skylar One needs no change.** The results feed, monitor status, screenshots and the
+  health check stay reachable without credentials. Dynamic Applications keep collecting.
+  From schema 35 the polled routes can require an API token instead: see the API tokens
+  note above.
 - **Everyone is signed out once**, including on a directory deployment: sessions from
   older builds are not accepted.
 - **A leftover `AUTH_DISABLED` is ignored.** The monitor starts with sign-in anyway and

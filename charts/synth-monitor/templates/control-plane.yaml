@@ -1,0 +1,159 @@
+{{- if .Values.controlPlane.enabled }}
+{{- $cp := .Values.controlPlane }}
+{{- $aio := eq $cp.role "all-in-one" }}
+{{- /* One replica, Recreate: two control planes must never run against one
+       database (claim C1). The app listens on 127.0.0.1 only, so the TLS
+       sidecar is the only way in. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "synth.cpName" . }}
+  labels:
+    {{- include "synth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "synth.cpSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "synth.labels" . | nindent 8 }}
+        app.kubernetes.io/component: control-plane
+      annotations:
+        checksum/sidecar: {{ include (print $.Template.BasePath "/control-plane-config.yaml") . | sha256sum | trunc 16 }}
+        {{- with $cp.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+    spec:
+      serviceAccountName: {{ include "synth.cpName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if $aio }}
+      # Chromium runs here: the pause container reaps its orphans (C11), and a
+      # run in flight gets the worker's stop window (C5).
+      shareProcessNamespace: true
+      terminationGracePeriodSeconds: 390
+      {{- end }}
+      securityContext: {{- include "synth.podSecurity" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: db-guard
+          image: {{ include "synth.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [node, /guard/db-guard.cjs]
+          env:
+            - {name: DB_PATH, value: /data/synth-monitor.db}
+            - {name: SYNTH_IMAGE, value: {{ include "synth.image" . | quote }}}
+            - {name: BACKUP_ENABLED, value: {{ $cp.backup.enabled | quote }}}
+            - {name: BACKUP_KEEP, value: {{ $cp.backup.keep | quote }}}
+            - {name: RESTORE_FROM, value: {{ $cp.restoreFrom | quote }}}
+            - {name: HOME, value: /scratch/home}
+          securityContext: {{- include "synth.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml $cp.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: db-guard, mountPath: /guard, readOnly: true}
+            {{- include "synth.scratchMounts" . | nindent 12 }}
+      containers:
+        - name: monitor
+          image: {{ include "synth.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - {name: SYNTH_ROLE, value: {{ $cp.role }}}
+            - {name: HOST, value: 127.0.0.1}
+            - {name: PORT, value: "8000"}
+            - {name: DB_PATH, value: /data/synth-monitor.db}
+            - {name: TRUSTED_PROXY_ADDRS, value: 127.0.0.1}
+            {{- with (include "synth.publicUrl" .) }}
+            - {name: SYNTH_PUBLIC_URL, value: {{ . | quote }}}
+            {{- end }}
+            - {name: CONTAINER_ID, value: {{ default .Release.Name $cp.containerId | quote }}}
+            # Schedules fire in this zone; a pod is UTC unless set (C16).
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+            # The random UID cannot write the image's home (C6).
+            - {name: HOME, value: /scratch/home}
+            {{- with $cp.env }}{{ toYaml . | nindent 12 }}{{- end }}
+          {{- with $cp.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext: {{- include "synth.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml $cp.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            {{- include "synth.scratchMounts" . | nindent 12 }}
+            {{- if $aio }}
+            - {name: dshm, mountPath: /dev/shm}
+            {{- end }}
+        - name: tls
+          image: {{ .Values.tls.sidecar.image }}
+          imagePullPolicy: {{ .Values.tls.sidecar.pullPolicy }}
+          ports:
+            - {name: https-router, containerPort: 8443}
+            - {name: https-workers, containerPort: 9443}
+          securityContext: {{- include "synth.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml .Values.tls.sidecar.resources | nindent 12 }}
+          # CRI-O ignores the image's HEALTHCHECK; these replace it (C14). Probed
+          # through the workers' listener, the app's path for every caller.
+          startupProbe:
+            httpGet: {path: /api/health, port: 9443, scheme: HTTPS}
+            periodSeconds: 5
+            # Up to 10 minutes: a migration on a large database runs first.
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /api/health, port: 9443, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /api/health, port: 9443, scheme: HTTPS}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - {name: sidecar-config, mountPath: /etc/nginx/conf.d}
+            - {name: tls, mountPath: /etc/tls, readOnly: true}
+            - {name: nginx-tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" (include "synth.cpName" .)) $cp.persistence.existingClaim }}
+        {{- include "synth.scratchVolumes" . | nindent 8 }}
+        - {name: nginx-tmp, emptyDir: {}}
+        {{- if $aio }}
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: {{ $cp.shmSize }}}
+        {{- end }}
+        - name: sidecar-config
+          configMap: {name: {{ include "synth.cpName" . }}-sidecar}
+        - name: db-guard
+          configMap: {name: {{ include "synth.cpName" . }}-db-guard}
+        - name: tls
+          secret: {secretName: {{ include "synth.tlsSecret" . }}}
+      {{- with $cp.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "synth.cpName" . }}
+  labels: {{- include "synth.labels" . | nindent 4 }}
+  {{- if .Values.tls.serviceCA }}
+  annotations:
+    # The service CA issues the sidecar's certificate into this Secret and
+    # rotates it (C21).
+    service.beta.openshift.io/serving-cert-secret-name: {{ include "synth.tlsSecret" . }}
+  {{- end }}
+spec:
+  selector: {{- include "synth.cpSelector" . | nindent 4 }}
+  ports:
+    - {name: https-router, port: 8443, targetPort: 8443}
+    - {name: https-workers, port: 9443, targetPort: 9443}
+{{- end }}

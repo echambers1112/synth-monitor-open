@@ -74,8 +74,8 @@
 #   GUID:                   unchanged from PowerPack v0.10 (changed in place)
 #   Align to:               the monitor's root device, with the same
 #                           Basic/Snippet credential as the other apps. The
-#                           credential supplies host and port; the objects
-#                           below request only the path.
+#                           credential supplies host, port and the API token;
+#                           the objects below request only the path.
 #
 # ─── Device classes ─────────────────────────────────────────────
 #

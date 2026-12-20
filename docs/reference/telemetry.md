@@ -119,8 +119,8 @@ log inside the write that triggers it, so the time shows in that operation's `ma
 a directory), `bytes`, and `wal_bytes` for its write-ahead log (0 when there is none). Read once
 a minute.
 
-**`jobs`.** `retention.delete` is the whole nightly delete, `retention.chunk` each chunk within
-it, `retention.statistics` the planner-statistics refresh, `placement` the control plane's
+**`jobs`.** `retention.delete` is the whole nightly delete, `retention.chunk` each piece within
+it (one statement, sized so that even the slowest of its kind's recent pieces would have fit about 50 ms, with a pause after it), `retention.statistics` the planner-statistics refresh (the total time of its one-index-at-a-time steps), `placement` the control plane's
 placement and `dispatch.sweep` its dispatch sweep, both run every 30 seconds.
 
 **`sched`.**
@@ -161,7 +161,7 @@ An event line is written as soon as the thing it names ends, so it appears in th
 the minute line that counts it. There are four kinds, told apart by `what`.
 
 ```json
-{"synth_telemetry":1,"kind":"event","role":"all-in-one","what":"db","name":"queries.cleanupOldData","test":null,"started":"2026-12-07T02:00:03.100Z","ms":61234}
+{"synth_telemetry":1,"kind":"event","role":"all-in-one","what":"db","name":"queries.deleteOldRuns","test":null,"started":"2026-12-07T02:00:03.100Z","ms":61234}
 {"synth_telemetry":1,"kind":"event","role":"control-plane","what":"job","name":"placement","test":null,"started":"2026-12-07T10:15:30.000Z","ms":1450.2}
 {"synth_telemetry":1,"kind":"event","role":"worker","what":"stall","started":"2026-12-07T02:00:03.100Z","ms":61300}
 {"synth_telemetry":1,"kind":"event","role":"all-in-one","what":"missed_tick","test":"checkout","tick":"2026-12-07T02:00:00.000Z"}
@@ -188,12 +188,18 @@ A few things follow from how the lines are written:
   incident. Nothing in the process can write during a stall, so the lines come when it ends.
   The next minute line then covers the whole time since the last one (`window_s`) and
   reports the stall as `loop.max_ms`.
-- **A slow retention chunk shows as `queries.cleanupOldData` plus `retention.delete`.** The chunk is
-  one database operation, so a slow one writes a `db` event named `queries.cleanupOldData`, and
-  the whole delete, if it took that long, writes a `job` event named `retention.delete`.
-  `retention.chunk` and `retention.statistics` are in the minute line's `jobs` but write no
-  event line of their own, because the database operation they wrap does
-  (`queries.cleanupOldData`, `queries.refreshStatistics`).
+- **A slow retention piece shows as a `db` event for its kind of history.** Each piece is one
+  database operation (`queries.deleteOldRuns`, `queries.deleteOldLogsInRange`,
+  `queries.deleteOldCountsInRange` and the rest), so a slow one writes a `db` event with that
+  name. `retention.chunk` is in the minute line's `jobs` but writes no event of its own. The
+  whole delete takes most of an hour on a large monitor, so its `retention.delete` job event is
+  expected and is not a stall: look at `loop` for that. The statistics refresh at the end
+  is SQLite's `PRAGMA optimize` on six nights of seven (`queries.optimizeStatistics`, which
+  analyses only a table whose size has changed many times over, so it is quick once
+  history is full), and on Sunday every index one at a time with the same pause after
+  each. A slow index writes a `db` event (`queries.refreshStatistics`), and a slow refresh
+  as a whole a `job` event (`retention.statistics`), which on a large monitor's Sunday is
+  expected and is not a stall either.
 - **A stall is judged by overshoot.** The loop's watch checks every 250 ms; when a check
   arrives late by the event threshold or more, that is a stall.
 

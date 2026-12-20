@@ -26,13 +26,19 @@ Every step is marked with **where you do it**:
 Each step ends with **Check:** what you should now see, and what to do if you do not.
 Do not move on from a check that fails. The next step will fail in a less helpful way.
 
+> **On Ubuntu with Docker?** Session 1's steps 1 to 5 are written for Podman on Red Hat
+> Enterprise Linux. On Ubuntu, install with
+> [Chapter 3, Install on Ubuntu with Docker](03-installing-the-monitor.md#install-on-ubuntu-with-docker),
+> the tested route, then come back here at
+> [step 6](#6-add-the-login-page-test).
+
 ## Before you start
 
 Collect these first. Each one has stopped a first install that did not have it.
 
 **The monitor host**
 
-- [ ] A Linux server, x86-64 or ARM64, with 2 vCPU, 4 GB RAM and **10 GB free disk**.
+- [ ] A Linux server, x86-64, with 2 vCPU, 4 GB RAM and **10 GB free disk**.
 - [ ] **Podman 4.1 or newer with Docker Compose 2.22 or newer as its compose provider**, or
       **Docker with Compose 2.22 or newer**. On RHEL 9: `sudo dnf install podman`, then the
       `docker-compose` binary from Docker's releases and Podman's socket, as in
@@ -63,28 +69,29 @@ Collect these first. Each one has stopped a first install that did not have it.
 
 **The release**
 
-Four files, all from the same release:
+The files of one release:
 
 | File | Goes to | What it is |
 |---|---|---|
 | `scilo-synth-monitor-images.tar.gz` | Monitor host | The two container images, about 900 MB |
 | `scilo-synth-monitor-deploy.zip` | Monitor host | Settings template, starter tests and this manual |
-| `SHA256SUMS.txt` | Both | Checksums for the other three files |
+| `SHA256SUMS.txt` | Both | Checksums for the other files |
 | `Synthetic_Monitor_Version-*.em7pp` | Stays on your computer | The PowerPack, imported into Skylar One from your browser |
+| `Synthetic-Monitor-Administrator-Guide-*.pdf` | Stays on your computer | This guide, to read or print |
 
 ## Session 1: your Skylar One sign-in page, in Skylar One
 
 ### 1. Copy three files to the monitor host
 
-**[Your computer]** Verify the download, then copy three of the four files to the host.
-The `.em7pp` stays here.
+**[Your computer]** Verify the download, then copy three of the files to the host.
+The `.em7pp` and the guide PDF stay here.
 
 ```bash
 sha256sum -c SHA256SUMS.txt
 scp scilo-synth-monitor-images.tar.gz scilo-synth-monitor-deploy.zip SHA256SUMS.txt you@monitor-host:
 ```
 
-**Check:** all three lines read `OK`. On Windows, `Get-FileHash <file>` prints the hash to
+**Check:** every line reads `OK`, one per file. On Windows, `Get-FileHash <file>` prints the hash to
 compare by eye. A mismatch means a damaged download: fetch that file again.
 
 ### 2. Load the images and unpack the files
@@ -298,6 +305,11 @@ inside it and the route to Skylar One all work. Nothing has reached Skylar One y
 
 ### 9. Create the credential
 
+**[Monitor UI]** A new monitor answers Skylar One only when it sends an API token. Open
+**Deployment**, and under **API tokens** create one: **Name** `Skylar One`, **Reaches**
+*Skylar One polling*, **Expires** *Never*. Press **Create token** and copy the token,
+which starts `smk_`. It is shown only once.
+
 **[Skylar One]** **Manage › Credentials**, create a **Basic/Snippet** credential:
 
 | Field | Value |
@@ -305,7 +317,8 @@ inside it and the route to Skylar One all work. Nothing has reached Skylar One y
 | Name | `Synth Monitor - <a name for this monitor>` |
 | Hostname/IP | The monitor host's address as the **Data Collector** reaches it |
 | Port | The port you wrote down in step 5: `443` or `8443` |
-| Username, Password | Leave both blank. Skylar One's requests need no sign-in |
+| Username | Any text, for example `skylar`. **Not blank**: with a blank username Skylar One sends no credential, and the monitor refuses its polls |
+| Password | The token |
 
 **Check:** it is saved. There is no certificate to import: the Dynamic Applications accept
 the monitor's own certificate.
@@ -335,6 +348,7 @@ If the output is empty or shows an error:
 | You see | Cause | Fix |
 |---|---|---|
 | Connection refused, timeout, or no route | The collector cannot reach the monitor | Check the credential's host and port, and the firewall from step 5. From the collector, `curl -k https://<monitor-host>/api/health` must answer |
+| A 401 (Unauthorized) error | The monitor refused the poll: the credential's username is blank, or its password is not the token | Set the username, paste the token again, or create a new one. The monitor's **Deployment** page, under **API tokens**, lists each refused call with its reason |
 | An empty result | The device name does not match a group | Rename the device to exactly `Skylar One Login Page` |
 | The index is there, but **Status `0`** | The test is failing | Go back to step 7 |
 | Nothing for this test, though the monitor shows it passing | The test's group is not the device name turned into a group | The test's page lists each of its groups, the device name that finds it, and whether Skylar One has requested it yet |

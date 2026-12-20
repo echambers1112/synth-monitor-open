@@ -1,0 +1,104 @@
+{{- if .Values.controlPlane.enabled }}
+{{- /* The TLS sidecar (claims C22, C23). Two listeners, because the two kinds
+       of caller are believed differently:
+         8443  the router only (the NetworkPolicy enforces it). The client
+               address is the LAST X-Forwarded-For entry, the one the router
+               appended; a client-supplied value is never believed.
+         9443  workers inside the cluster, and the probes. No forwarded header
+               is believed; the client is the socket peer.
+       Either way the app gets one address in X-Real-IP and believes it only
+       from 127.0.0.1 (TRUSTED_PROXY_ADDRS), which is this sidecar. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "synth.cpName" . }}-sidecar
+  labels: {{- include "synth.labels" . | nindent 4 }}
+data:
+  default.conf: |
+    upstream monitor { server 127.0.0.1:8000; }
+
+    server {
+      listen 8443 ssl;
+      ssl_certificate     /etc/tls/tls.crt;
+      ssl_certificate_key /etc/tls/tls.key;
+      ssl_protocols       TLSv1.2 TLSv1.3;
+      client_max_body_size 80m;
+{{- if .Values.tls.routerSource }}
+{{- range (splitList "," .Values.tls.routerSource) }}
+      set_real_ip_from  {{ trim . }};
+{{- end }}
+      real_ip_header    X-Forwarded-For;
+      real_ip_recursive off;
+{{- end }}
+
+      location / {
+        proxy_pass http://monitor;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 120s;
+      }
+    }
+
+    server {
+      listen 9443 ssl;
+      ssl_certificate     /etc/tls/tls.crt;
+      ssl_certificate_key /etc/tls/tls.key;
+      ssl_protocols       TLSv1.2 TLSv1.3;
+      # A worker's results batch is up to 8 MiB, a screenshot 5 MiB, a trace 64 MiB.
+      client_max_body_size 80m;
+
+      location / {
+        proxy_pass http://monitor;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 120s;
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "synth.cpName" . }}-db-guard
+  labels: {{- include "synth.labels" . | nindent 4 }}
+data:
+  db-guard.cjs: |
+{{ .Files.Get "files/db-guard.cjs" | indent 4 }}
+{{- if and .Values.tls.serviceCA }}
+---
+{{- /* The cluster injects its service CA here (key service-ca.crt); workers
+       verify the control plane with it, so rotation never cuts them off (C21). */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "synth.caBundleName" . }}
+  labels: {{- include "synth.labels" . | nindent 4 }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+{{- end }}
+{{- if not .Values.controlPlane.persistence.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "synth.cpName" . }}-data
+  labels: {{- include "synth.labels" . | nindent 4 }}
+  {{- if .Values.controlPlane.persistence.keepOnUninstall }}
+  annotations:
+    # Keep the database when the release goes: Helm reads the first, ArgoCD
+    # the second (it ignores Helm's resource policy).
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Delete=false
+  {{- end }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.controlPlane.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests: {storage: {{ .Values.controlPlane.persistence.size }}}
+{{- end }}
+{{- end }}

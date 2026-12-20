@@ -28,7 +28,9 @@ Some routes add fields alongside `error` (`POST /api/tests/:name/run` adds
 a separate 600 per minute per client for each of the machine routes —
 `/api/results/latest`, `/api/monitor/status`, `/api/slos/latest`,
 `/api/endpoints/latest`, `/api/runs/:runId/screenshot` and `/api/health` — so browser traffic can never exhaust SL1's polling
-(`src/auth/client-source.ts`). Exceeding either returns 429. Behind the bundled
+(`src/auth/client-source.ts`). Exceeding either returns 429. A call carrying a
+valid [API token](#api-tokens) is counted in that token's own bucket, not its
+address's. Otherwise, behind the bundled
 nginx the client is the address nginx saw (its `X-Real-IP`); that header is
 believed only from the proxy (`TRUSTED_PROXY_ADDRS`). The sign-in forms carry
 a stricter limit of their own — see [Authentication](#authentication).
@@ -53,7 +55,9 @@ source is chosen by at most one on-switch:
 | Both set | The server refuses to start. |
 
 Under every source a session cookie is required for everything except the
-exempt paths below, and tiers are enforced on every route.
+exempt paths below and the reads a deployment [API token](#api-tokens) reaches,
+and tiers are enforced on every route. A token is not a user: it never passes a
+tier check, so it can never make a change.
 
 **Signing in with a password** — built-in accounts, or LDAP. `POST /login` with
 `application/x-www-form-urlencoded` (not JSON), fields `username` and
@@ -122,11 +126,6 @@ credentials, or exists to create the session:
 | Path | Why it is exempt |
 |---|---|
 | `GET /api/health` | The container's `HEALTHCHECK`. Gating it makes Docker restart a healthy container. |
-| `GET /api/results/latest` | The SL1 contract. SL1 polls it with no credentials, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. Since schema 33, on a control plane, a test at more than one location has a device per location, `<test> @ <location>`, and a multi-location test's event text names locations and what each did in the same slot, so location display names are readable by anyone who can poll — a recorded judgment: the names are the troubleshooting story and the device names already carry them. An added location's key appears in its step indexes and failure link. Never an address, worker name, credential name or resolver ([A test at more than one location](#a-test-at-more-than-one-location)). |
-| `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
-| `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same no-credentials basis as the results feed. The exemption is its own judgment rather than inherited: this endpoint **widens** what an unauthenticated caller sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. Since schema 33, on a control plane, it also lists the locations tests run from by display name, a row per added location, and accepts `?location=`: recorded on the same grounds as the results feed's location names. Since schema 34, for Skylar One's device tree, it also carries Application names (Admin-chosen labels, like group names, which already reach Skylar One), the all-in-one location name an Admin sets, and on a control plane each worker's id, its location's display name, when it last synced and the cap and build version it last reported: a recorded judgment, accepted because location names already reach Skylar One, a worker id means something only to this monitor, and the control plane's own build is public on `/api/health`. Never a worker's own name, a label string, an address or a credential name. |
-| `GET /api/slos/latest` | SLO figures for SL1's SLO discovery and SLO Dynamic Applications (schema 22). A third recorded judgment beside the Apdex and by-name ones, not inherited by analogy: it returns every SLO by its Admin-chosen name, which may name a customer service, with its figures. Accepted because SL1 polls with no credentials and the name is the device's own. It never carries the owner, the description, the objectives, a key transaction's name or any T, and it writes nothing. See [SLOs](#slos). |
-| `GET /api/endpoints/latest` | Certificate and DNS figures for SL1's endpoint discovery and endpoint Dynamic Applications (schema 31). A fourth recorded judgment, not inherited: it returns every checked host name and port with its certificate state, expiry figures, issuer and fingerprint, DNS state and lookup time, and the *number* of tests reaching it. That is wider than before in two ways: an Admin-added endpoint can name an internal host no test result ever showed, and an issuer can name an internal CA. Accepted over a machine credential, which would be new setup for every deployment. It never carries a resolved address, a CNAME, a test name, a location, a network, a worker or a resolver, and it writes nothing. See [Endpoints](#endpoints). |
 | `/public/*` | Static assets, including the sign-in pages' own stylesheet. |
 | `/login`, `/logout` | Exempt by definition. |
 | `/login/local` | Break-glass sign-in for built-in Admins. Mounted only under LDAP or OIDC; 404 under built-in accounts, where `/login` is that form. |
@@ -134,14 +133,84 @@ credentials, or exists to create the session:
 | `/setup` | Claiming a monitor with no Admin. It exists for people who cannot have a session, and it is where the gate sends everyone while setup is pending. |
 | `/api/worker/*` | The worker API, on a control plane only (404 on an all-in-one monitor). Exempt from the *session* gate because a worker is not a user, and never unauthenticated: `enroll` requires a join token and every other route the worker's own credential. See [Workers](#workers). |
 
-These stay reachable while the monitor is in setup, so SL1 collection and the
-health check are unaffected by an unclaimed monitor.
+These stay reachable while the monitor is in setup, so the health check is
+unaffected by an unclaimed monitor.
 
 `/account/password` is **not** exempt: it needs a session, and is the one page a
 user holding a temporary password can reach.
 
 Restricting the machine-consumed paths by source address is a separate,
 network-layer control in `nginx/nginx.conf`.
+
+### Paths answered with a session or an API token
+
+The five routes Skylar One polls answer a signed-in session, or an
+[API token](#api-tokens) of either reach. While the deployment does **not**
+require API tokens they also answer a caller with neither, as every release
+before API tokens did, and count each such call. A monitor installed new
+requires tokens; one upgraded from an earlier release does not, until an Admin
+turns it on. A session always wins: when one is valid, a token on the same
+request is not read, so the UI's screenshot `<img>` works whatever the setting.
+These routes follow the setting in the same way while the monitor is in setup.
+The gate is `src/auth/machine-gate.ts`.
+
+What each one shows a caller without a session is a recorded judgment, made
+when these routes answered without credentials, and still in force while tokens
+are not required:
+
+| Path | What it exposes, and why that was accepted |
+|---|---|
+| `GET /api/results/latest` | The SL1 contract. Skylar One polls it, and sign-in must not require a Dynamic Application change. Since v0.17.0 its `(whole run)` rows also carry each test's Apdex score, target and below-target streak, so those are readable by anyone who can poll — a widening recorded as its own judgment, like the one below: the route is the contract, and the fields carry no credential, name or topology beyond what the step rows already expose (T is never sent). Since schema 19 they also carry `vitals_over_threshold`, a count that is `null` unless an Admin switched on the test's vitals alert, accepted on the same grounds; no page URL or vital value is sent. Since schema 33, on a control plane, a test at more than one location has a device per location, `<test> @ <location>`, and a multi-location test's event text names locations and what each did in the same slot, so location display names are readable by anyone who can poll — a recorded judgment: the names are the troubleshooting story and the device names already carry them. An added location's key appears in its step indexes and failure link. Never an address, worker name, credential name or resolver ([A test at more than one location](#a-test-at-more-than-one-location)). |
+| `GET /api/runs/:runId/screenshot` | Also SL1-consumed (built from the `run_id` in the results payload), and used by the dashboard `<img>` and by external scripts. |
+| `GET /api/monitor/status` | SL1-consumed by the Monitor Health DA, on the same basis as the results feed. The judgment is its own rather than inherited: this endpoint **widens** what a caller without a session sees, returning the container's full test inventory by name. That is accepted because a channel reporting "the monitor cannot test" is worthless if it can only be read by someone already signed in to the monitor. Since schema 33, on a control plane, it also lists the locations tests run from by display name, a row per added location, and accepts `?location=`: recorded on the same grounds as the results feed's location names. Since schema 34, for Skylar One's device tree, it also carries Application names (Admin-chosen labels, like group names, which already reach Skylar One), the all-in-one location name an Admin sets, and on a control plane each worker's id, its location's display name, when it last synced and the cap and build version it last reported: a recorded judgment, accepted because location names already reach Skylar One, a worker id means something only to this monitor, and the control plane's own build is public on `/api/health`. Never a worker's own name, a label string, an address or a credential name. |
+| `GET /api/slos/latest` | SLO figures for SL1's SLO discovery and SLO Dynamic Applications (schema 22). A third recorded judgment beside the Apdex and by-name ones, not inherited by analogy: it returns every SLO by its Admin-chosen name, which may name a customer service, with its figures. Accepted because Skylar One polls it and the name is the device's own. It never carries the owner, the description, the objectives, a key transaction's name or any T, and it writes nothing. See [SLOs](#slos). |
+| `GET /api/endpoints/latest` | Certificate and DNS figures for SL1's endpoint discovery and endpoint Dynamic Applications (schema 31). A fourth recorded judgment, not inherited: it returns every checked host name and port with its certificate state, expiry figures, issuer and fingerprint, DNS state and lookup time, and the *number* of tests reaching it. That is wider than before in two ways: an Admin-added endpoint can name an internal host no test result ever showed, and an issuer can name an internal CA. Accepted at the time over a machine credential, which would have been new setup for every deployment; API tokens now let a deployment close it. It never carries a resolved address, a CNAME, a test name, a location, a network, a worker or a resolver, and it writes nothing. See [Endpoints](#endpoints). |
+
+None of them writes anything, except the results feed's recorded Skylar One
+requests ([`GET /api/results/latest`](#get-apiresultslatest)).
+
+**A Read token** reaches these five and every other API read a Viewer can make:
+`GET /api/runs/latest`, `/api/tests`, `/api/tests/:name`,
+`/api/tests/:name/status`, `/api/tests/:name/runs`,
+`/api/tests/:name/runs/:runId/steps`, `/api/tests/:name/export.csv`,
+`/api/logs` and `/api/slos/report.csv`. Without a session or a token these
+answer as before: `401 {"error": "Authentication required"}`, or `Setup
+required` while the monitor is in setup.
+
+### API tokens
+
+A deployment API token is how a machine reads the API without a session.
+Admins create and revoke them on the Deployment page, or with the
+[routes below](#api-tokens--admin). The full reference, including what the
+Deployment page shows, is
+[Sign-in reference › API tokens](reference/authentication.md#api-tokens).
+
+- **Format** `smk_<id>_<43 characters>`. Only a hash of the secret is stored; the
+  token is shown once, when it is created.
+- **Sent as** `Authorization: Bearer smk_…`, or as the password of HTTP Basic
+  (the username is ignored, but Skylar One sends Basic only when it is set).
+  Only a value starting `smk_` counts as a token; anything else is no token.
+- **Reach**: *Skylar One polling* (`polling`) reaches the five routes above.
+  *Read* (`read`) reaches those and the Viewer reads listed above. No reach
+  includes traces, pages, or any Operator or Admin route, and only `GET` and
+  `HEAD` are ever answered. A token never acts as a user.
+- **Read only on `/api/*`.** A token on a page is ignored, and the request is
+  treated as not signed in.
+
+**Refusals** are JSON with a stable `reason`, and never carry `WWW-Authenticate`:
+
+| Status | `reason` | `error` | When |
+|---|---|---|---|
+| `401` | `no_token` | `An API token is required` | A polling route, tokens required, no session and no token |
+| `401` | `unknown_token` | `The API token is not recognised` | A `smk_` value that matches no token |
+| `401` | `revoked` | `The API token has been revoked` | The secret matched; the token is revoked |
+| `401` | `expired` | `The API token has expired` | The secret matched; the token has expired |
+| `403` | `outside_reach` | `The API token does not reach this route` | A valid token, on a route or method outside its reach |
+
+`revoked` and `expired` are given only when the secret matched, so a refusal
+never confirms that a guessed id exists. Every refusal counts in the rate
+limit: in the token's own bucket for a valid token outside its reach, and
+against the caller's address otherwise.
 
 ### `GET /setup`, `POST /setup` — no session
 
@@ -205,8 +274,9 @@ redirected to `next` with `password_changed=1`.
 ### `GET /api/results/latest`
 
 The contract between this system and ScienceLogic SL1. Shaped for the REST
-Toolkit Snippet Framework's jmespath step with `index: true`. **No
-authentication.**
+Toolkit Snippet Framework's jmespath step with `index: true`. **A session or an
+API token** of either reach; while the deployment does not require tokens, no
+credential ([Paths answered with a session or an API token](#paths-answered-with-a-session-or-an-api-token)).
 
 | Parameter | In | Required | Notes |
 |---|---|---|---|
@@ -261,9 +331,10 @@ whatever its groups. **A request that resolves through an old name** also
 updates that old name's last-requested time, at most once a minute and only for
 an old name that exists, so the test's Skylar One tab can say SL1 still polls it
 by the old name. Nothing is recorded for a name that matches nothing. These are
-the route's only writes, and it never fails the response. Because the route
-needs no sign-in, anyone who can reach the monitor can make a group look
-requested: the record means *requested*, never *collected*. Drafts and test
+the route's only writes, and it never fails the response. Because any token
+holder can call the route, and anyone at all while tokens are not required,
+a caller can make a group look requested: the record means *requested*, never
+*collected*. Drafts and test
 runs never appear in this response.
 
 ```json
@@ -511,18 +582,18 @@ alerts read none of them.
   Transactions application filters `null` in its jmespath, and its "page
   vitals poor" alert is `vitals_over_threshold >= K` with the same K.
 
-This widens what an unauthenticated caller can read: a test's current score,
+This widens what a caller without a session can read: a test's current score,
 target and below-target streak are visible to anyone who can poll this
 endpoint. That is accepted on the same basis as the endpoint itself — it is
-the SL1 contract and SL1 polls with no credentials — and because the fields
+the SL1 contract, and Skylar One polls it — and because the fields
 carry no credential, no secret, and no name or topology beyond what the step
 rows already expose. T is not sent, and a score is a ratio over the test's
 own outcomes. `vitals_over_threshold` is a count of the same kind; no page URL
 or vital value leaves the monitor. The judgment is recorded beside `/api/monitor/status` under
-[Paths reachable without a session](#paths-reachable-without-a-session).
+[Paths answered with a session or an API token](#paths-answered-with-a-session-or-an-api-token).
 
 This endpoint needs no session, so the configured public URL is visible to
-anyone who can reach it. That is accepted — it is the address users already
+anyone who can poll it. That is accepted — it is the address users already
 type — and it is why `event_text` carries nothing beyond names and that URL.
 
 #### A test at more than one location
@@ -575,11 +646,14 @@ byte-identical to before.
 Location display names therefore reach anyone who can poll this route, as device
 names already did; addresses, worker names, credential names and resolvers never do.
 The judgment is recorded under
-[Paths reachable without a session](#paths-reachable-without-a-session).
+[Paths answered with a session or an API token](#paths-answered-with-a-session-or-an-api-token).
 
 ### `GET /api/runs/:runId/screenshot`
 
-The failure screenshot for a run, as `image/png`. **No authentication.** Returns
+The failure screenshot for a run, as `image/png`. **A session or an API token**
+of either reach; while the deployment does not require tokens, no credential.
+Requiring tokens is what closes it to an image tag on another site: the session
+cookie is `SameSite=Lax`, which a cross-site image never carries. Returns
 `404 {"error": "No screenshot for this run"}` when the run passed, does not
 exist, or the file has been cleaned up. Cached for 24 hours (`immutable`).
 
@@ -660,9 +734,11 @@ here is which kind of broken".
 
 ### `GET /api/monitor/status`
 
-**No authentication.** Tester health, as distinct from target health: whether
-the monitor could run each test at all. See the SL1 integration section above
-for why this is exempt and what it deliberately exposes.
+**A session or an API token** of either reach; while the deployment does not
+require tokens, no credential. Tester health, as distinct from target health:
+whether the monitor could run each test at all. See
+[Paths answered with a session or an API token](#paths-answered-with-a-session-or-an-api-token)
+for what it deliberately exposes.
 
 ```json
 {
@@ -694,8 +770,8 @@ prefixes its `step_name`s: its name for a test that existed before the
 upgrade, `test-<id>` for one created since. A rename never changes it. From
 PowerPack v0.10, discovery identifies each test device by `test_key`, falling
 back to `test_name` when it is absent (an older monitor), and Monitor Health
-indexes on the same value, so a renamed test keeps its device. It tells an
-unauthenticated caller a row id, which identifies nothing outside this monitor.
+indexes on the same value, so a renamed test keeps its device. It tells a
+caller without a session a row id, which identifies nothing outside this monitor.
 
 **Takes no `?group=` parameter, deliberately.** The device is the container, and
 a group filter would let a test go silent by being mislabelled — a test dropped
@@ -745,8 +821,9 @@ are on their way, and they land in history by the time they ran; without this th
 first poll after an outage would read every test stale. `last_run` and `seconds_since_last_run` are the test's last
 **application** run: a run the monitor broke is not one.
 
-Both vocabularies are fixed and never free text. This endpoint is auth-exempt,
-so anything in `detail` is readable by an unauthenticated caller — a raw
+Both vocabularies are fixed and never free text. This endpoint answers without
+a session, so anything in `detail` is readable by any token holder, and by
+anyone while tokens are not required — a raw
 CyberArk error would disclose Safe and Object names, the client's vault
 topology, to exactly that caller.
 
@@ -828,6 +905,14 @@ roles:
   `reported_version` are null until it reports them (a worker on an earlier
   release never does).
 - An all-in-one monitor's root answer still has no `locations[]`.
+
+**`api_tokens_required`** (schema 35) is the last key of the root answer, in both
+roles: `true` when the deployment requires [API tokens](#api-tokens) on the
+polled routes, `false` while it answers them without one. It is deployment-wide,
+never a per-test state, so it cannot hide `stale` or `monitor_failure` on a test.
+The Monitor Health Dynamic Application reads it to raise an *API open* alert
+(`docs/sl1-monitor-health-app.yml`). It is absent from the `?application=`,
+`?location=` and `?worker=` answers, and from a monitor before schema 35.
 
 Three queries answer the levels below:
 
@@ -1633,6 +1718,75 @@ an invalid name, and on a control plane, where each location is named on its own
 ([Locations](#locations--admin-control-plane-only)); `403` below Admin. Audited
 under `(deployment)`, field `location_name`, when it changes.
 
+### Support bundles — **Admin**, all-in-one and control plane
+
+The Deployment page's Support bundle button, as an API. A bundle is the same
+archive `node dist/cli/support.js bundle` writes, built by that CLI as a
+background child of the server: about six minutes, most of it the performance
+sample. See [the support bundle](reference/support-scripts.md#the-support-bundle).
+
+- `POST /api/support-bundles` starts one. JSON body, every key optional:
+  `{ "hideNames": false, "maskHosts": false }`; any other key is `400`. Returns
+  `202 { "id": "…" }`. While one is building, `409` with the running job's id and
+  progress. At most 3 starts an hour per Admin (`429` beyond); a `409` does not
+  count. Audited as `support-bundle-requested`.
+- `GET /api/support-bundles/:id` returns the job's state and latest progress line,
+  from memory. It changes nothing. A failed job carries a fixed message: either
+  `support bundle failed: <file> holds the value of <NAME>` when the self-check
+  found a secret, or `support bundle failed (exit <code>)`.
+- `POST /api/support-bundles/:id/download` (JSON body `{}`) sends the archive as
+  an attachment with `Cache-Control: no-store`. It is a POST because every
+  download is audited (`support-bundle-downloaded`). It can be repeated until the
+  archive expires, 24 hours after it was built; then `404`. At most 20 downloads
+  an hour per Admin.
+
+Below Admin, each answers `403`; with no session, `401`. A worker serves none of them.
+
+### API tokens — **Admin**
+
+The Deployment page's **API tokens** section, as an API. Mounted on an all-in-one
+monitor and a control plane; a worker serves none of them. Each takes
+`Content-Type: application/json` with a JSON object body, as the account actions
+do. Below Admin, each answers `403`; with no session, `401`. A token cannot call
+them. See [API tokens](#api-tokens) for how a token is sent and refused.
+
+- `POST /api/api-tokens` creates one. Body
+  `{ "name": "Skylar One production", "reach": "polling", "expiry": "never" }`.
+  `name` is 1 to 80 characters with no control characters, unique among the
+  tokens not revoked, ignoring case (`409` otherwise). `reach` is `polling` or
+  `read`. `expiry` is `never`, `90d`, `1y` or `date`; with `date`, give
+  `"date": "YYYY-MM-DD"`, a real date after today, meaning the end of that day in
+  UTC. Anything else is `400`. Answers `201` with `Cache-Control: no-store`:
+
+  ```json
+  {
+    "token": "smk_7_…",
+    "id": 7,
+    "name": "Skylar One production",
+    "reach": "polling",
+    "created_by_key": "local:admin",
+    "created_by_username": "admin",
+    "created_at": "2026-12-18T10:00:00.000Z",
+    "expires_at": null,
+    "revoked_at": null,
+    "revoked_by_username": null
+  }
+  ```
+
+  `token` appears in this response only, and is never logged. Audited as
+  `api-token-created`.
+- `POST /api/api-tokens/:id/revoke` (body `{}`) revokes one: `200
+  { "id": 7, "revoked": true }`, `404` when there is no such token, `409` when it
+  is already revoked. Its next call is refused. It cannot be undone. Audited as
+  `api-token-revoked`.
+- `POST /api/api-tokens/required` with `{ "required": true }` or
+  `{ "required": false }` turns the requirement on or off, from the next call,
+  with no restart. Answers `{ "required": true }`; any other body is `400`.
+  Audited as `api-tokens-required` or `api-tokens-not-required`.
+
+The token list, last use and refused calls are shown on the Deployment page only;
+there is no API that reads them.
+
 ---
 
 ## Applications
@@ -1910,7 +2064,7 @@ title it reported, its error, steps, output and `screenshotUrl`.
 ### `GET /api/drafts/:id/trials/:logId/screenshot` — **Admin**
 
 The failure screenshot, as PNG. Unlike a live run's screenshot it is never
-served without a session.
+served without a session, and no API token reaches it.
 
 ### `POST /api/drafts/:id/trials/:logId/override` — **Admin**
 
@@ -2075,6 +2229,9 @@ budgets](manual/06-operating.md#slos-and-error-budgets).
 
 ### `GET /api/slos/latest` — no session
 
+Needs no session: a session or an [API token](#api-tokens) of either reach, and
+no credential while the deployment does not require tokens.
+
 The SL1 feed. With no query string, every SLO; with `?slo=<name>`, that SLO only, matched
 exactly. An unknown name, or a repeated `?slo=`, returns an empty `slos` list with 200.
 Shaped for jmespath with `index: true`, indexed by `slo_name`.
@@ -2200,6 +2357,9 @@ test. Reading endpoints is any tier's (the pages under `/ui/endpoints`); every w
 retirement rules are in the [endpoint checks reference](reference/endpoint-checks.md).
 
 ### `GET /api/endpoints/latest` — no session
+
+Needs no session: a session or an [API token](#api-tokens) of either reach, and
+no credential while the deployment does not require tokens.
 
 The SL1 feed. With no query string, every endpoint not retired whose name fits in 128
 characters; with `?endpoint=<name>`, that endpoint only, matched exactly and then in its
@@ -2987,8 +3147,8 @@ and `Cache-Control: private, no-store`.
 
 **A trace is credential-bearing and unredacted** — it holds the values the test
 typed, request and response bodies, and the monitored application's cookies and
-`Authorization` headers — so unlike the screenshot it is **not** exempt from
-sign-in, and it also refuses cross-site initiators:
+`Authorization` headers — so unlike the screenshot it always needs a session,
+no API token of any reach is accepted, and it also refuses cross-site initiators:
 
 | Caller | Response |
 |---|---|
@@ -3079,17 +3239,17 @@ group renders all groups with a notice rather than an empty table.
 | Method | Path | Tier |
 |---|---|---|
 | GET | `/api/health` | none |
-| GET | `/api/results/latest?group=` | none |
-| GET | `/api/runs/:runId/screenshot` | none |
+| GET | `/api/results/latest?group=` | API token, or none while tokens are not required |
+| GET | `/api/runs/:runId/screenshot` | API token, or none while tokens are not required |
 | GET | `/api/runs/:runId/trace` | **Operator** |
 | POST | `/api/runs/:runId/trace/request` | **Operator** (control plane: ask a worker for a kept trace) |
-| GET | `/api/monitor/status` | none |
-| GET | `/api/tests` | Viewer |
-| GET | `/api/tests/:name` | Viewer |
-| GET | `/api/tests/:name/runs` | Viewer |
-| GET | `/api/tests/:name/runs/:runId/steps` | Viewer |
-| GET | `/api/tests/:name/status` | none |
-| GET | `/api/tests/:name/export.csv` | Viewer |
+| GET | `/api/monitor/status` | API token, or none while tokens are not required |
+| GET | `/api/tests` | Viewer, or a Read token |
+| GET | `/api/tests/:name` | Viewer, or a Read token |
+| GET | `/api/tests/:name/runs` | Viewer, or a Read token |
+| GET | `/api/tests/:name/runs/:runId/steps` | Viewer, or a Read token |
+| GET | `/api/tests/:name/status` | none, or a Read token |
+| GET | `/api/tests/:name/export.csv` | Viewer, or a Read token |
 | GET | `/api/tests/:name/audit` | **Admin** |
 | POST | `/api/tests` | **Admin** |
 | POST | `/api/tests/:name/run` | **Operator** |
@@ -3109,6 +3269,10 @@ group renders all groups with a notice rather than an empty table.
 | PATCH | `/api/tests/:name/vitals-alert` | **Admin** |
 | PUT, DELETE | `/api/tests/:name/vitals-thresholds/:step` | **Admin** |
 | PUT | `/api/settings/performance` | **Admin** |
+| POST | `/api/api-tokens`, `/api/api-tokens/:id/revoke`, `/api/api-tokens/required` | **Admin** |
+| POST | `/api/support-bundles` | **Admin** |
+| GET | `/api/support-bundles/:id` | **Admin** |
+| POST | `/api/support-bundles/:id/download` | **Admin** |
 | POST | `/api/specs` | **Admin** |
 | PUT | `/api/specs` | **Admin** |
 | DELETE | `/api/specs` | **Admin** |
@@ -3132,14 +3296,14 @@ group renders all groups with a notice rather than an empty table.
 | POST | `/api/users/:guid/enable` | **Admin** |
 | DELETE | `/api/users/:guid` | **Admin** |
 | GET | `/api/users/me` | Viewer |
-| GET | `/api/runs/latest` | Viewer |
-| GET | `/api/logs` | Viewer |
-| GET | `/api/slos/latest` | none |
-| GET | `/api/slos/report.csv` | Viewer |
+| GET | `/api/runs/latest` | Viewer, or a Read token |
+| GET | `/api/logs` | Viewer, or a Read token |
+| GET | `/api/slos/latest` | API token, or none while tokens are not required |
+| GET | `/api/slos/report.csv` | Viewer, or a Read token |
 | POST | `/api/slos` | **Admin** |
 | PUT | `/api/slos/:id` | **Admin** |
 | DELETE | `/api/slos/:id` | **Admin** |
-| GET | `/api/endpoints/latest` | none |
+| GET | `/api/endpoints/latest` | API token, or none while tokens are not required |
 | POST | `/api/endpoints`, `/api/endpoints/:id/convert` | **Admin** |
 | PATCH | `/api/endpoints/:id` | **Admin** |
 | DELETE | `/api/endpoints/:id` | **Admin** |
@@ -3156,7 +3320,9 @@ group renders all groups with a notice rather than an empty table.
 
 "Viewer" means any signed-in user. Every deployment requires sign-in: only the
 paths listed under [Paths reachable without a session](#paths-reachable-without-a-session)
-answer without one. `GET /api/tests/:name/status` is marked "none" because any
+answer without one, and the five polled routes while the deployment does not
+require [API tokens](#api-tokens). "API token" means a token of either reach;
+"Read token" a token with the *Read* reach. `GET /api/tests/:name/status` is marked "none" because any
 signed-in user may call it, but it still needs a session.
 
 ---

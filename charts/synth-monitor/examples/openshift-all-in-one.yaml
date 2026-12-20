@@ -1,0 +1,17 @@
+# One pod that runs everything, like a Docker or Podman install.
+image:
+  repository: registry.example.com/synth/scilo-synth-monitor-monitor
+  tag: v0.30.0
+route:
+  host: synth-monitor.apps.example.com
+tls:
+  routerSource: 10.128.0.0/14
+controlPlane:
+  role: all-in-one
+  persistence: {storageClass: block-rwo, size: 50Gi}
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 4Gi}
+  # Test credentials for an all-in-one monitor go here.
+  envFrom:
+    - secretRef: {name: test-credentials, optional: true}

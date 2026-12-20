@@ -3,9 +3,8 @@
 **Audience:** whoever deploys the monitor, working with the client's PAM and network teams.
 
 This is an ordered procedure. Each phase is verifiable before the next begins, because
-this feature has **never been run against a real CyberArk** — see
-[`cyberark-integration-notes.md`](cyberark-integration-notes.md) for what that means and
-what we assumed. Working in phases is what turns "it does not work" into "it fails at
+this feature has **never been run against a real CyberArk**: your account team can tell
+you what was assumed while it was built. Working in phases is what turns "it does not work" into "it fails at
 step 3 with this message", which is the difference between one round-trip and four.
 
 **Nothing here is urgent.** Retrieval is additive. Until it is switched on, the monitor
@@ -19,8 +18,8 @@ phase fails, stopping and leaving it off costs nothing.
 ### Five prerequisites, none of them code
 
 All five come from the client. Four of them have approval lead times attached, and they
-are the reason this cannot be scheduled from our side. The
-[questionnaire](cyberark-vault-questionnaire.md) is the form for collecting them.
+are the reason this cannot be scheduled from our side. Your account team has a
+questionnaire for collecting them.
 
 #### 1. Confirm the product is CCP ⚠ highest risk
 
@@ -296,10 +295,6 @@ by our own login attempts.
 
 ## Related documents
 
-- [`cyberark-integration-notes.md`](cyberark-integration-notes.md) — the assumption
-  register: what we assumed and what changes if it is wrong
-- [`cyberark-vault-questionnaire.md`](cyberark-vault-questionnaire.md) — the questions,
-  still unanswered as of this writing
 - [`ad-auth-rollout.md`](ad-auth-rollout.md) — directory authentication, optional: a vault
   works with built-in accounts too
 - [CyberArk reference](../reference/cyberark.md) — vault configuration reference

@@ -5,7 +5,7 @@ logs in, clicks through, and checks what it sees. It does this on a schedule and
 step. Skylar One (SL1) receives every step as a metric, raises an event when a step keeps
 failing, and shows the results on a dashboard and a service map.
 
-This manual covers monitor **v0.29.0** and the **Synthetic Monitor PowerPack v0.12**.
+This manual covers monitor **v0.30.0** and the **Synthetic Monitor PowerPack v0.12**.
 
 ## Who should read what
 
@@ -18,6 +18,7 @@ This manual covers monitor **v0.29.0** and the **Synthetic Monitor PowerPack v0.
 | Running it day to day | [6. Operating the monitor](06-operating.md) |
 | Reviewing security | [7. Security](07-security.md) |
 | Looking something up | [8. Reference](08-reference.md) |
+| Running more tests than one server carries, or from several places | [Scaling out: a control plane and workers](scaling.md) |
 
 ## Chapters
 
@@ -29,8 +30,9 @@ This manual covers monitor **v0.29.0** and the **Synthetic Monitor PowerPack v0.
    deliverables (the container and the PowerPack), and the vocabulary used throughout.
 2. **[How it works](02-how-it-works.md)**: architecture, the life of a test run, how a
    result becomes an SL1 event and clears again, and tester health versus target health.
-3. **[Installing the monitor](03-installing-the-monitor.md)**: requirements, Docker and
-   air-gapped Podman installs, first configuration, and the three starter tests.
+3. **[Installing the monitor](03-installing-the-monitor.md)**: requirements, the tested
+   install on Ubuntu with Docker (with or without internet on the server), Podman and
+   building from source, first configuration, and the three starter tests.
 4. **[Connecting Skylar One](04-connecting-skylar-one.md)**: importing the PowerPack, one
    virtual device per test group, the tester device, the service map, the dashboard, and
    proving that events raise and clear.
@@ -46,6 +48,12 @@ This manual covers monitor **v0.29.0** and the **Synthetic Monitor PowerPack v0.
 9. **[Writing tests with an AI assistant](09-writing-tests-with-an-ai-assistant.md)**:
    having a coding assistant with a browser write a multi-step test, a prompt to paste,
    and a checklist for reviewing the result.
+
+Chapters 0 to 9 describe one monitor on one server, and are built into the
+*Synthetic Monitor Administrator Guide* PDF published with each release.
+**[Scaling out: a control plane and workers](scaling.md)** is for a deployment that
+outgrows one server or tests from several places: enrolling workers, locations, placement,
+and converting an existing monitor.
 
 ## Related documents
 

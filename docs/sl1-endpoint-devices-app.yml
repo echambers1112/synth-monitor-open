@@ -69,7 +69,7 @@
 #
 # GET /api/endpoints/latest with no query string, which lists every active
 # endpoint: not retired, and with an SL1 name of 128 characters or fewer. It
-# is auth-exempt (a recorded exemption) and sends only the fields listed in
+# answers without a session (a recorded judgment) and sends only the fields listed in
 # sl1-endpoint-app.yml: never a resolved address, a CNAME, a test name, a
 # location or a resolver. It writes nothing.
 #

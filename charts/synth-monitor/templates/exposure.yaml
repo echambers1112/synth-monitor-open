@@ -1,0 +1,77 @@
+{{- if and .Values.controlPlane.enabled .Values.route.enabled }}
+{{- /* One re-encrypt Route for the UI and Skylar One (C25), reached by host
+       name only (C26). Workers never use it (C27). */}}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "synth.cpName" . }}
+  labels: {{- include "synth.labels" . | nindent 4 }}
+  {{- with .Values.route.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ .Values.route.host }}
+  to: {kind: Service, name: {{ include "synth.cpName" . }}}
+  port: {targetPort: https-router}
+  tls:
+    termination: {{ .Values.route.termination }}
+    insecureEdgeTerminationPolicy: Redirect
+    {{- with .Values.route.externalCertificateSecret }}
+    externalCertificate: {name: {{ . }}}
+    {{- end }}
+{{- end }}
+{{- if and .Values.controlPlane.enabled .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "synth.cpName" . }}
+  labels: {{- include "synth.labels" . | nindent 4 }}
+  annotations:
+    # The sidecar speaks HTTPS only.
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/proxy-body-size: 80m
+    {{- with .Values.ingress.annotations }}{{ toYaml . | nindent 4 }}{{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecret }}
+  tls:
+    - hosts: [{{ $.Values.ingress.host }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "synth.cpName" . }}
+                port: {name: https-router}
+{{- end }}
+{{- if and .Values.controlPlane.enabled .Values.networkPolicy.enabled }}
+---
+{{- /* Only the router reaches 8443, the one listener that believes a
+       forwarded address; only workers reach 9443. Probes come from the
+       kubelet, which NetworkPolicy does not filter. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "synth.cpName" . }}-ingress
+  labels: {{- include "synth.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "synth.cpSelector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.networkPolicy.routerNamespace }}}
+      ports: [{port: 8443, protocol: TCP}]
+    - from:
+        - podSelector:
+            matchLabels: {{- include "synth.workerSelectorBase" . | nindent 14 }}
+      ports: [{port: 9443, protocol: TCP}]
+{{- end }}

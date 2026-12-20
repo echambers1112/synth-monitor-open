@@ -4,6 +4,7 @@
 
 All of these are set in `.env` on the monitor host. Recreate the monitor after a change
 (`docker compose up -d --force-recreate monitor nginx`; nginx must be recreated with it to follow the monitor to its new container).
+A recreate deletes the containers' logs; [save them first](06-operating.md#where-logs-live-and-how-long-they-are-kept) if you need them.
 
 ### Core
 
@@ -18,6 +19,7 @@ All of these are set in `.env` on the monitor host. Recreate the monitor after a
 | `PLAYWRIGHT_IGNORE_HTTPS_ERRORS` | `false` | Global target-certificate bypass. Prefer the per-test TLS toggle |
 | `DEBUG_BIND_ADDRESS` | `127.0.0.1` | Interface the `debug` service publishes on |
 | `MAX_CONCURRENT_RUNS` | from the container limits | Most runs in flight at once. Unset, it is `(pids_limit − 50) ÷ 100` or `(memory − 256 MB) ÷ 450 MB`, whichever is smaller, where memory is the container's limit or, without one, the host's. A value that is not a positive whole number is logged and ignored ([Chapter 6 › Capacity](06-operating.md#capacity)) |
+| `START_SPREAD` | `wide` | How far past its cron tick each scheduled run starts. `wide`: anywhere in the test's interval, at most 5 minutes. `narrow`: within 2 minutes (and half the interval), the only behaviour before this setting's default changed. Each test keeps the same second every time either way. On a control plane its workers follow it, and their own value is ignored with a warning. Any other value is logged and ignored. See [Capacity](06-operating.md#capacity) |
 | `SYNTH_WEB_VITALS` | unset (capture on) | `off` turns Web Vitals capture off for every test. Any other value is logged at start and leaves capture on. Delivered to every test whatever its `env_scope` ([Chapter 6 › Web Vitals](06-operating.md#web-vitals)) |
 | `SYNTH_TELEMETRY` | unset (on) | `off` turns runtime telemetry off in every role: nothing is measured and no `synth_telemetry` line is written, and the start-up line says `Telemetry: off`. Any other value is logged and leaves it on ([Chapter 6 › My monitor is slow, why?](06-operating.md#my-monitor-is-slow-why), [Telemetry reference](../reference/telemetry.md)) |
 | `SYNTH_TELEMETRY_EVENT_MS` | `1000` | A database operation, job or event-loop stall this long, in milliseconds, gets its own telemetry line at once. A value that is not a positive whole number is logged and ignored |
@@ -27,7 +29,7 @@ All of these are set in `.env` on the monitor host. Recreate the monitor after a
 ### Control plane and workers
 
 Unset, the monitor runs as one container, as it always has. See
-[Chapter 6 › Control plane and workers](06-operating.md#control-plane-and-workers).
+[Scaling out: a control plane and workers](scaling.md).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -69,7 +71,8 @@ for that.
 
 ## The SL1 payload
 
-`GET /api/results/latest?group=<group or device name>`, with no sign-in. One row per step
+`GET /api/results/latest?group=<group or device name>`, with an API token and no sign-in
+([Chapter 7](07-security.md#api-tokens)). One row per step
 of each test in the group, plus one whole-run row per test.
 
 | Field | Type | Meaning |
@@ -128,7 +131,7 @@ the step is cut first, then the comparison shortens to counts (`passes from 1 of
 locations`). A test at one location reads exactly as before. Examples:
 [`api.md`](../api.md#a-test-at-more-than-one-location).
 
-`GET /api/monitor/status` (no sign-in, no group) returns one entry per test:
+`GET /api/monitor/status` (an API token, no sign-in, no group) returns one entry per test:
 `test_name`, `test_key` (the test's fixed key, as in `step_name`; discovery identifies
 each test device by it from PowerPack v0.10), `monitor_state` (`ok` · `stale` · `vault_unreachable` ·
 `vault_cert_expiring` · `near_capacity` · `monitor_failure`), `detail` (`running_to_schedule` ·
@@ -165,7 +168,7 @@ Full detail: [`api.md`](../api.md#sl1-integration).
 
 ## The SLO payload
 
-`GET /api/slos/latest`, with no sign-in. With no query string it lists every SLO (the SLO
+`GET /api/slos/latest`, with an API token and no sign-in. With no query string it lists every SLO (the SLO
 discovery application reads it); `?slo=<name>` returns that one SLO, matched exactly (the
 SLO application polls it as the device's name). An unknown name returns an empty list.
 It writes nothing.
@@ -215,7 +218,7 @@ v0.12, and the tables show them.
 | Dashboard | Synthetic Monitoring | Five widgets: two service tiles, active events, checks, step duration |
 | Service template | Synthetic Monitor: Skylar One | Business → IT → Edge, Journey, Synthetic Monitor health Device Services. Edge and Journey select their device by name; Synthetic Monitor health selects the *Synthetic Monitor \| Monitor* class or a device named *Synthetic Tester* |
 | Execution environment | Low-code Tools v104 | Carried in the PowerPack. Accounts for most of its 19 MB |
-| Licence | Administrative (embedded) | Installed content is editable and exportable. No credential is carried: create one (Chapter 4, Step 2) |
+| Licence | Administrative (embedded) | Installed content is editable and exportable. No credential is carried: create one, with the monitor's API token as its password (Chapter 4, Step 2) |
 
 v0.8 adds discovery: *Synth Monitor: Discovery*, the *Synthetic Monitor \| Monitor* and
 *Synthetic Monitor \| Test* device classes and the *Synthetic Monitor* Guided Discovery
@@ -370,22 +373,6 @@ an Admin. Prefix each with `docker compose exec monitor` (Podman bundle:
 
 It refuses to run as root, and refuses a database at a different schema version from its
 own build. Details: [Sign-in reference › The account command](../reference/authentication.md#the-account-command).
-
-## Split command
-
-Converts an all-in-one monitor into a control plane
-([Chapter 6 › Converting an all-in-one monitor](06-operating.md#converting-an-all-in-one-monitor)).
-Run it inside the monitor container, with the same prefix as the account command.
-
-| Command | Does |
-|---|---|
-| `node dist/cli/split.js preflight [--workers <file.json>]` | Lists everything that would stop this monitor working as a control plane with workers, by test or draft. With `--workers`, checks each test's location and credentials against the planned workers. Exits 1 while anything blocks |
-| `node dist/cli/split.js convert [--workers <file.json>]` | Runs the pre-flight and refuses if anything blocks. Otherwise backs up the database beside it as `backup-before-split-<time>.db` and prints the steps to finish. Changes no row |
-
-The workers file is a JSON array of
-`{ "name": …, "labels": ["location=…", "zone=…"], "credentials": ["NAME", …], "vault": false }`;
-every worker needs a `location=` label. Like the account command, it refuses to run as root
-and refuses a database at a different schema version from its own build.
 
 ## Troubleshooting the monitor
 
