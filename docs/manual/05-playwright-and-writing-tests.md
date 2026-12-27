@@ -186,7 +186,7 @@ run rates as satisfied. An Admin should set a per-test T for each API test on it
 **Performance** tab, close to what a good call takes (often a few hundred milliseconds).
 
 An API test has no Web Vitals: its Performance tab shows **no page loads**, and it does
-not count against the Deployment page's *Web Vitals capture* row.
+not count against the *Web Vitals capture* row on the Status page.
 
 An API run costs much less than a browser run, and starts no browser
 ([Chapter 6 › Capacity](06-operating.md#capacity)).

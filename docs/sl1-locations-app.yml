@@ -101,7 +101,7 @@
 # answers a current name, a former name and "Undeclared" as before.)
 #
 # On an all-in-one monitor the answer is its one location, under the key
-# `_local` and the name an Admin sets on the Deployment page ("This monitor"
+# `_local` and the name an Admin sets on the Workers & locations page ("This monitor"
 # until then). On a control plane, a test whose home location is not known
 # yet (no location label and no default location, as just after a split)
 # sits under a `_local` row named "This monitor" until it is, so its device

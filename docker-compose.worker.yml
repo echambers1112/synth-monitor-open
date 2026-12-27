@@ -31,13 +31,15 @@ services:
     build:
       context: .
       target: production
-    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.30.0}
+    image: scilo-synth-monitor-monitor:${SYNTH_VERSION:-v0.31.0}
     # tini as PID 1 reaps orphaned Chromium processes, as on the monitor.
     init: true
     # About 100 tasks per concurrent run; the worker derives its concurrency cap
     # from this limit as the monitor does.
     pids_limit: 1024
-    # Chromium's shared memory; the default 64 MB crashes pages under load.
+    # Not needed for Playwright's own launch: it starts Chromium with
+    # --disable-dev-shm-usage, and 700 tests measured 0 MB of /dev/shm.
+    # Kept as harmless headroom; it costs nothing while unused.
     shm_size: 1gb
     # The worker's own volume: its credential, its state and the traces it keeps.
     # Never the control plane's data.

@@ -31,7 +31,7 @@ with every reason listed.
 
 ## Enrolling a worker
 
-1. On the control plane's **Deployment** page, an Admin issues a **join token** for the
+1. On the control plane's **Workers & locations** page, an Admin issues a **join token** for the
    location the worker runs at, picked from the locations listed there (see
    [Locations](#locations)). Its labels are that location's keys, which every worker
    enrolled with the token keeps. The token is shown once. The page also shows the fingerprint of the control plane's
@@ -52,7 +52,7 @@ with every reason listed.
    token stops new enrollments with it and does not affect workers already enrolled.
 
 A worker tells the control plane the **names** of the credential variables it holds, and
-whether it has a vault client, never their values. The Deployment page shows them.
+whether it has a vault client, never their values. The Workers & locations page shows them.
 
 **Where a test runs.** A test is placed on a worker that:
 
@@ -69,14 +69,14 @@ whether it has a vault client, never their values. The Deployment page shows the
 **A test must declare its credentials to be placed**: its variable list, or `[]` when it
 reads none. A test with no declared list is never placed on a control plane. A test no
 worker can run is **unplaceable**: nothing runs it, nothing is recorded as a failure, and
-the Deployment page's *Placement* row lists it with the reason. Tests are spread over the
+the Workers & locations page's *Placement* row lists it with the reason. Tests are spread over the
 eligible workers by how many each holds. A test moves from one connected worker to another
 only after its run in flight has ended and its results are delivered.
 
 ## Locations
 
 On a control plane, a **location** is a geo location and, optionally, a network there,
-such as *Frankfurt* or *Frankfurt / DMZ*. Admins manage them on the **Deployment** page:
+such as *Frankfurt* or *Frankfurt / DMZ*. Admins manage them on the **Workers & locations** page:
 
 - **Create** a new geo (with a network, or without), or a network at an existing geo.
 - **Rename** a geo (every network there shows the new name) or a network. A location cannot
@@ -94,7 +94,7 @@ named after its own value. Rename them to something readable afterwards.
 A location's name becomes part of a Skylar One device name when a test is added there
 ([A test at more than one location](#a-test-at-more-than-one-location)), so a name may not
 contain `&`, `#`, `%` or `+`, and a rename that would make such a device name longer than
-128 characters is refused. The Deployment page lists older names that hold one of those
+128 characters is refused. The Skylar One page lists older names that hold one of those
 characters. A rename keeps the former name, so a Skylar One device that still carries it
 keeps collecting.
 
@@ -202,11 +202,11 @@ whichever comes first; to get a second copy, ask again. Two other answers end th
 - **No longer available**: the worker was revoked, its lease ran out, or it no longer
   has the file.
 
-## Reading the Deployment page
+## Reading the Workers & locations page
 
-On a control plane the Deployment page adds a *Workers* row, a *Placement* row (with the
-default location and every unplaceable test) and a **Worker status** table, visible to
-every signed-in user: each worker's name, state, location, how many tests it holds, how many
+On a control plane the **Workers & locations** page (System › Workers & locations, Admin
+only) has a *Workers* row, a *Placement* row (with the default location and every
+unplaceable test) and a **Worker status** table: each worker's name, state, location, how many tests it holds, how many
 it still holds results for, the credential names it reported (and `vault client`), and its
 last report. Its *Endpoint checks* row lists every location's backup resolvers and warns,
 under *Not checked at*, about each location where an endpoint is due a check and no present
@@ -222,13 +222,15 @@ worker checks endpoints (a worker on an older release, or none there).
 | departed | Shut down on purpose and released its tests |
 | revoked | Revoked by an Admin |
 
-Admins also see the locations ([Locations](#locations)), the join-token form, the tokens issued, and the enrolled workers with a
-**Revoke** button. A *Location names Skylar One cannot take* row lists any location whose
-name holds `&`, `#`, `%` or `+`.
+The same page has the locations ([Locations](#locations)), the join-token form, the tokens issued, and the enrolled workers with a
+**Revoke** button. The **Status** page, which every signed-in user reads, shows each
+worker by name and state under its location, without the detail. The **Skylar One** page's
+*Location names Skylar One cannot take* row lists any location whose name holds `&`, `#`,
+`%` or `+`.
 
 Tester health (`/api/monitor/status`) has seven more details on a control plane. None
 of them carries a worker's name, labels, zone, address or credential names; those appear
-only on the Deployment page.
+only on the Workers & locations page.
 
 | Detail | State | Meaning |
 |---|---|---|
@@ -273,9 +275,9 @@ with `awaiting_worker`, never `stale` for that reason. A worker keeps at most 45
    6 minutes (for example `docker stop -t 360 <worker container>`). It stops scheduling,
    lets its runs in flight end (at most 5 minutes), delivers its results for up to 30
    seconds and then tells the control plane it is leaving. Every test it held moves at
-   once, with no gap, and the Deployment page shows it as departed. If it could not deliver
+   once, with no gap, and the Workers & locations page shows it as departed. If it could not deliver
    everything, it does not announce that it is leaving, and its tests wait out its lease.
-2. Then **Revoke** it on the Deployment page, so its credential can never be used again.
+2. Then **Revoke** it on the Workers & locations page, so its credential can never be used again.
 
 Revoking a worker that is still running refuses its next request, but its tests still
 wait out its lease, and that time is a monitor gap. A worker restarted gracefully for an
@@ -326,9 +328,9 @@ so its URLs, accounts, tests, history and SL1 devices are unchanged.
 5. Set `SYNTH_ROLE=control-plane` in `.env` and recreate the monitor
    (`docker compose up -d --force-recreate monitor nginx`). Every test reads unplaceable
    until a worker can run it.
-6. On the Deployment page, issue a join token for each location (and zone) you planned.
+6. On the Workers & locations page, issue a join token for each location (and zone) you planned.
 7. Start the workers ([Enrolling a worker](#enrolling-a-worker)).
-8. Check the Deployment page: every worker connected, and no unplaceable test left.
+8. Check the Workers & locations page: every worker connected, and no unplaceable test left.
 
 On the Podman bundle, use `podman compose -f docker-compose.yml -f
 docker-compose.prebuilt.yml exec monitor node dist/cli/split.js …`. Like the account
@@ -348,7 +350,7 @@ location name is not carried across: on a control plane each location is named o
 own. Until a test's location is known (no location label, and no default location before
 the first worker reports), it sits under a location device named *This monitor*.
 
-Before you start, an all-in-one monitor's Deployment page has a **Ready for workers** row.
+Before you start, an all-in-one monitor's Workers & locations page has a **Ready for workers** row.
 It says whether anything stored in the database would block the split. It does not read the
 spec files or know your planned workers, so run the pre-flight as well.
 
@@ -361,8 +363,10 @@ spec files or know your planned workers, so run the pre-flight as well.
   worker's credential, its state and the results it has not yet delivered. Give each a
   termination grace period of about 6 minutes, so a run in flight can finish and its
   results be delivered before the worker leaves.
-- **Every container:** shared memory for Chromium, and the PID and memory limits the
-  concurrency cap is derived from ([Capacity](06-operating.md#capacity)).
+- **Every container:** the PID and memory limits the concurrency cap is derived from
+  ([Capacity](06-operating.md#capacity)). Chromium does not use shared memory here, so
+  `/dev/shm` needs no size. For how many workers, and how big, see
+  [Sizing a deployment](../reference/sizing.md).
 - **A worker on a plain Docker or Podman host:** `docker-compose.worker.yml`, beside the
   other compose files, defines one `worker` service with all of the above: its own volume,
   `init`, a PID limit, shared memory and a stop grace period longer than a run. It has no
@@ -421,7 +425,7 @@ flowchart LR
 - [ ] The credential variables *Checkout* declares, for both workers. Both locations sign
       in with the same credentials (see the usual mistakes below).
 
-**1. Create the two locations.** On the **Deployment** page, create the geo *London* with
+**1. Create the two locations.** On the **Workers & locations** page, create the geo *London* with
 the network *Inside*, then the network *Outside* at *London*. Use your own names: they
 appear in Skylar One device names and events.
 
@@ -431,7 +435,7 @@ the default location, which is a geo, and a geo-only home cannot be joined by a 
 the same geo. *London / Inside* is now its **home location**: the test's existing Skylar
 One device stands for it.
 
-**3. Start the inside worker.** On the Deployment page, issue a join token for *London /
+**3. Start the inside worker.** On the Workers & locations page, issue a join token for *London /
 Inside*, and note the fingerprint shown with it. On the inside host, beside
 `docker-compose.worker.yml`, write a `.env`:
 
@@ -459,7 +463,7 @@ Then start it:
 docker compose -p synth-worker -f docker-compose.worker.yml -f worker-credentials.yml up -d worker
 ```
 
-The Deployment page lists it as *connected* within 15 seconds, with the credential names
+The Workers & locations page lists it as *connected* within 15 seconds, with the credential names
 it holds.
 
 **4. Open a path for the outside worker, and only for it.** A worker only ever connects
@@ -513,7 +517,7 @@ outside run fails; the inside run, which resolves through your own DNS, passes.
 | **passes from** | The application is up. The path from the failing location is broken: for the outside location, public DNS, the internet-facing firewall, load balancer or CDN, or the certificate served outside; for the inside location, internal DNS, a proxy or an internal firewall |
 | **also fails from** | The application, or something both paths share. Each failing location raises its own event; correlate them in Skylar One |
 | **could not test from** | The monitor failed at that location, so it says nothing about the application there. See [Monitor problems](06-operating.md#monitor-problems) |
-| **no result from** | That location made no run within one interval: its worker is lost or late. Its Monitor Health row and the Deployment page say why |
+| **no result from** | That location made no run within one interval: its worker is lost or late. Its Monitor Health row and the Workers & locations page say why |
 
 For a moment after a failure, the other location can be *waiting*: its run from the same
 slot is not stored yet. The event leaves it out, and the message gains it a few seconds

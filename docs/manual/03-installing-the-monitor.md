@@ -11,7 +11,7 @@ Skylar One comes next, in [Chapter 4](04-connecting-skylar-one.md).
 
 | | Minimum | Notes |
 |---|---|---|
-| **Host** | 2 vCPU, 4 GB RAM, 10 GB free disk | Linux, x86-64. (ARM64 only when building from the repository: the release's image archive is x86-64.) Each run starts a Chromium; memory is the usual limit. About 15 tests at mixed intervals is comfortable on this size ([capacity](06-operating.md#capacity)) |
+| **Host** | 2 vCPU, 4 GB RAM, 10 GB free disk | Linux, x86-64. (ARM64 only when building from the repository: the release's image archive is x86-64.) Each run starts a Chromium; memory is the usual limit. About 40 five-minute tests of 30 s fit on this size with the shipped settings ([capacity](06-operating.md#capacity)) |
 | **Container runtime** | Docker with Compose 2.22 or later, **or** Podman 4.1+ with a compose provider | Both run the release's pre-built images, with or without internet on the host |
 | **Outbound** | HTTPS to every application you will test | The browser runs *on this host*, so it needs the same network path a user has |
 | **Inbound** | TCP 443 from the SL1 Data Collector(s), and from the people who use the web UI | nginx terminates TLS on 443. Nothing else is published |
@@ -350,8 +350,8 @@ characters, and you are signed in as the first Admin.
 
 Then add the people who will use it on **Users**: each gets a temporary password, shown
 once, to hand over yourself ([Chapter 6](06-operating.md#accounts-and-users)). The
-**Deployment** page (`/ui/posture`) shows what this monitor is configured to do and whether
-each part works.
+**Status** page (System › Status, `/ui/system/status`) shows whether the monitor is healthy and
+which optional features are on; the other System pages hold the detail, one topic each.
 
 ## The starter tests
 

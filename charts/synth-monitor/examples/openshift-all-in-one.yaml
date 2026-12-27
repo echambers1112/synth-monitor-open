@@ -1,7 +1,7 @@
 # One pod that runs everything, like a Docker or Podman install.
 image:
   repository: registry.example.com/synth/scilo-synth-monitor-monitor
-  tag: v0.30.0
+  tag: v0.31.0
 route:
   host: synth-monitor.apps.example.com
 tls:

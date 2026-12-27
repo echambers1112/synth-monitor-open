@@ -306,7 +306,7 @@ inside it and the route to Skylar One all work. Nothing has reached Skylar One y
 ### 9. Create the credential
 
 **[Monitor UI]** A new monitor answers Skylar One only when it sends an API token. Open
-**Deployment**, and under **API tokens** create one: **Name** `Skylar One`, **Reaches**
+**System › Access**, and under **API tokens** create one: **Name** `Skylar One`, **Reaches**
 *Skylar One polling*, **Expires** *Never*. Press **Create token** and copy the token,
 which starts `smk_`. It is shown only once.
 
@@ -348,7 +348,7 @@ If the output is empty or shows an error:
 | You see | Cause | Fix |
 |---|---|---|
 | Connection refused, timeout, or no route | The collector cannot reach the monitor | Check the credential's host and port, and the firewall from step 5. From the collector, `curl -k https://<monitor-host>/api/health` must answer |
-| A 401 (Unauthorized) error | The monitor refused the poll: the credential's username is blank, or its password is not the token | Set the username, paste the token again, or create a new one. The monitor's **Deployment** page, under **API tokens**, lists each refused call with its reason |
+| A 401 (Unauthorized) error | The monitor refused the poll: the credential's username is blank, or its password is not the token | Set the username, paste the token again, or create a new one. The monitor's **Access** page (System › Access), under **API tokens**, lists each refused call with its reason |
 | An empty result | The device name does not match a group | Rename the device to exactly `Skylar One Login Page` |
 | The index is there, but **Status `0`** | The test is failing | Go back to step 7 |
 | Nothing for this test, though the monitor shows it passing | The test's group is not the device name turned into a group | The test's page lists each of its groups, the device name that finds it, and whether Skylar One has requested it yet |

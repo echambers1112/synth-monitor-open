@@ -37,7 +37,7 @@ The zip contains:
 - `docs/reference/` — the detailed sign-in and CyberArk reference the manual links to
 - `docs/rollout/ad-auth-rollout.md` — the staged procedure for turning on directory sign-in, when you want it
 - `docs/rollout/cyberark-rollout.md` — turning on CyberArk credential retrieval
-- a delivery note for this release, when one was supplied with the build
+- your site's Release Notes for this release, when they were supplied with the build
 
 If anything is missing, ask for a fresh set — the tarball and the zip must come from the same build, or image tags may not line up.
 

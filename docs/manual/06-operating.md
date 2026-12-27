@@ -2,19 +2,30 @@
 
 ## The web UI
 
-Open `https://<monitor>/ui`. Nine destinations sit in the left-hand navigation:
+Open `https://<monitor>/ui`. The left-hand navigation has four groups. A role sees only
+the pages it may use, and a page hidden from a role is refused to it when called directly.
 
-| Destination | Answers |
-|---|---|
-| **Overview** | *How is everything doing?* Every test as a tile, broken ones first, with the last six hours of durations. Refreshes itself every minute |
-| **Tests** | The full inventory: every test with its schedule, a twelve-run trend strip and its last result. Admins add tests here, each starting as a draft |
-| **Failures** | What is broken across all tests: each failure's likely cause, the error, the failure screenshot and, for Operators, trace downloads. Click a cause to see only the failures that share it |
-| **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks and monitor problems |
-| **SLOs** | *Is each service keeping its promise this period?* Every SLO with its objectives, error budget left, burn rates and coverage, at-risk ones first, and the monthly report. Admins create and edit them here ([SLOs and error budgets](#slos-and-error-budgets)) |
-| **Endpoints** | *Will a certificate lapse, or a name stop resolving?* Every host the tests reach, and every one an Admin added, with its certificate and DNS state, worst first. Admins add endpoints and set the trusted CAs here ([Endpoint checks](#endpoint-checks)) |
-| **Users** | Who can do what: accounts, temporary passwords, disable and enable, roles. Admin only |
-| **Performance targets** | The deployment's default T, Apdex target and window, and every test's effective values. Admin only |
-| **Deployment** | What this monitor is configured to do, and whether each part works: the identity source and its break-glass Admins, the vault, credential scoping, the public URL, endpoint checks, the build |
+| Group | Destination | Answers |
+|---|---|---|
+| Monitoring | **Overview** | *How is everything doing?* Every test as a tile or, if you prefer, a list, broken ones first, with the last six hours of durations. Refreshes itself every minute |
+| Monitoring | **Tests** | The full inventory: every test with its schedule, a twelve-run trend strip and its last result. Admins add tests here, each starting as a draft |
+| Monitoring | **Failures** | What is broken across all tests: each failure's likely cause, the error, the failure screenshot and, for Operators, trace downloads. Click a cause to see only the failures that share it |
+| Monitoring | **Activity** | The scheduler's audit trail: what ran, when, and how it ended, including skipped ticks and monitor problems |
+| Monitoring | **SLOs** | *Is each service keeping its promise this period?* Every SLO with its objectives, error budget left, burn rates and coverage, at-risk ones first, and the monthly report. Operators and Admins create and edit them here ([SLOs and error budgets](#slos-and-error-budgets)) |
+| Monitoring | **Endpoints** | *Will a certificate lapse, or a name stop resolving?* Every host the tests reach, and every one an Admin added, with its certificate and DNS state, worst first. Admins add endpoints and set the trusted CAs here ([Endpoint checks](#endpoint-checks)) |
+| Organise | **Applications** | How tests are sorted into Applications, with the tests that have none (*Undeclared*) pinned first. Every tier reads; Operators and Admins create, rename and delete Applications and move tests between them, several at a time |
+| Organise | **Performance targets** | The deployment's default T, Apdex target and window, and every test's effective values. Operators and Admins |
+| System | **Status** | *Is the monitor itself healthy?* A diagram of the deployment, one health card per topic, the optional features with the variable that turns each on, and this build. Every tier reads |
+| System | **Access** | Sign-in: the identity source and its break-glass Admins, break-glass activity, API tokens and refused calls, and a *Secrets* section (the vault, credential scoping, TLS verification). Admin only |
+| System | **Skylar One** | Whether Skylar One is hooked up: the *Skylar One API* row, event links (the public URL), and the device names Skylar One will see. Admin only |
+| System | **Workers & locations** | Where tests run: the location name and readiness to split on an all-in-one monitor; locations, join tokens, workers and placement on a control plane; endpoint-check problems. Admin only |
+| System | **Load** | The concurrency cap and current load, the start spread, and how long history is kept. Admin only |
+| System | **Updates** | This build, and how to back up and upgrade. Admin only |
+| System | **Support** | The support bundle, the host support script, the command that creates an Admin, and the manuals. Admin only |
+| People | **Users** | Who can do what: accounts, temporary passwords, disable and enable, roles. Admin only |
+
+The old **Deployment** page is gone: its address, `/ui/posture`, opens **Status**, and each
+part of it is on the page listed above.
 
 Opening a test gives eight tabs: **Runs**, **Steps**, **Failures**, **Source**,
 **Performance**, **Schedule**, **Skylar One** and **Endpoints**. Each has its own URL, so any of them can be bookmarked or pasted into a ticket.
@@ -58,6 +69,15 @@ counts failed runs and marks when they happened. The search box narrows the tile
 type. The page updates itself every minute while it is open; if your session expires it
 stops and says *updates paused*, and reloading the page signs you back in.
 
+**Cards or List.** The **View** switch at the top of the page shows the same tests as a
+list instead: one row per test, with its state, groups, locations, Apdex, average duration,
+failed runs in the last six hours and, for a broken or slow test, why. Click a column
+heading to sort by it; search and the **Status** filter apply when you click **Apply**,
+and a long list is split into pages of 100. The page remembers your choice for you alone,
+on any browser you sign in from, and everyone else keeps the view they chose. Cards are
+the default. Adding `?view=list` or `?view=cards` to the page's address opens that view
+for whoever follows the link, without changing what they chose.
+
 When at least one SLO exists, the header also carries an **SLO budget strip**: each SLO's
 budget left, worst first, each linking to its page. With a group selected it shows the
 SLOs that have a key transaction in that group.
@@ -86,12 +106,12 @@ single status cannot:
 | Change a schedule | Test page › **Schedule** tab: nine intervals from 5 minutes to 12 hours, or *Manual only*, or a raw cron expression under **Advanced**. Takes effect within 60 seconds | Admin |
 | Ignore a target's certificate errors | Test page › TLS toggle, for targets with self-signed certificates. Not for the *Edge* starter, which checks certificates on purpose | Operator |
 | Link a runbook | Test header › **Documentation URL**. One click from any tab when the test goes red | Operator |
-| Keep the list of Applications | **Deployment** page › *Applications*: create, rename or delete. Skylar One arranges tests by Application ([Chapter 4](04-connecting-skylar-one.md#applications)); deleting one moves its tests to *Undeclared* | Admin |
-| Set a test's Application | Test page header › *Application* › **Edit**. A new test has none, and sits under *Undeclared* in Skylar One until it gets one | Admin |
-| Name an all-in-one monitor's location | **Deployment** page › *Location*, on an all-in-one monitor only. Skylar One calls it *This monitor* until it is named ([Chapter 4](04-connecting-skylar-one.md#locations)) | Admin |
-| Set performance targets | **Performance targets** page: the deployment's default T (seconds a run should complete in), Apdex target and window N. A test's own override is on its **Performance** tab | Admin |
+| Keep the list of Applications | **Organise › Applications**: create one at the top, rename it in place, and tick tests anywhere on the page, *Undeclared* included, then **Move to…** another Application. Skylar One arranges tests by Application ([Chapter 4](04-connecting-skylar-one.md#applications)) and moves them at its next discovery. An Operator deletes only an Application with no tests; an Admin can delete one that has tests, which moves them to *Undeclared* and removes its Skylar One device | Operator (delete with tests: Admin) |
+| Set a test's Application | Test page header › *Application* › **Edit**, or **Organise › Applications** for several at once. A new test has none, and sits under *Undeclared* in Skylar One until it gets one | Operator |
+| Name an all-in-one monitor's location | **System › Workers & locations** › *Location*, on an all-in-one monitor only. Skylar One calls it *This monitor* until it is named ([Chapter 4](04-connecting-skylar-one.md#locations)) | Admin |
+| Set performance targets | **Performance targets** page: the deployment's default T (seconds a run should complete in), Apdex target and window N. A test's own override is on its **Performance** tab | Operator |
 | Alert on slow pages | Test page › **Performance** tab › vitals alert switch, and per-step thresholds beside it. Off by default ([Web Vitals](#web-vitals)) | Admin |
-| Set an SLO for a service | **SLOs › New SLO**: name, owner, key transactions, objectives and period ([SLOs and error budgets](#slos-and-error-budgets)) | Admin |
+| Set an SLO for a service | **SLOs › New SLO**: name, owner, key transactions, objectives and period ([SLOs and error budgets](#slos-and-error-budgets)) | Operator |
 | Export a month's SLO report | **SLOs › Monthly report**: a printable page or CSV | Viewer |
 | Export history | `GET /api/tests/<name>/export.csv` | Viewer |
 | Delete a test | `DELETE /api/tests/<name>`: removes its runs, screenshots and traces, a waiting code change and its kept versions, and its uploaded spec file unless another test or draft uses it. A `tests/` file is never removed: delete it on the host. There is no undo, so export first (the delete panel offers the history and the spec). An old name reaches a renamed test, so `DELETE` by an old name deletes the renamed test: check the name the panel shows | Admin |
@@ -134,9 +154,9 @@ spec file and the title Playwright reports are unchanged, so its code needs no e
 A transaction can pass and still be too slow for its owners. The monitor scores each
 scheduled run against a response time T with Apdex: a run within T is satisfied, within 4T
 tolerating, slower or failed frustrated, and the score over the last N scored runs is
-compared with the target. **Scoring is off until an Admin sets a deployment default T and
+compared with the target. **Scoring is off until an Operator or Admin sets a deployment default T and
 target** on the **Performance targets** page. Until then the **Performance** tab, the
-Deployment page's scoring row and the SL1 payload all say so, and nothing else about the
+Performance targets page's scoring row and the SL1 payload all say so, and nothing else about the
 monitor changes. A test can override T or the target on its Performance tab; a change
 applies from the next scheduled run and does not reach back. Manual runs (*Run now*) never
 count towards the score, and an attempt the monitor could not make (credentials
@@ -202,7 +222,7 @@ tokens. The test's declared credentials are redacted from what is left.
 
 **Turning capture off.** Set `SYNTH_WEB_VITALS=off` in `.env` and recreate the monitor.
 It applies to every test. Only `off` turns capture off; any other value is logged at start
-and capture stays on. The **Deployment** page's *Web Vitals capture* row says which: *off*,
+and capture stays on. The *Web Vitals capture* row on the **Status** page says which: *off*,
 *on*, *on, but no recent run captured* (a warning: capture is on but no run in the last
 24 hours recorded it), or pending when nothing has run in that time.
 
@@ -239,7 +259,7 @@ description, and:
   one) or **calendar month**, midnight on the 1st to midnight on the 1st in the monitor's
   timezone (`TZ`, `America/New_York` unless you set it).
 
-**Only Admins** create, edit and delete SLOs (**SLOs › New SLO**, or **Edit** on an SLO's
+**Operators and Admins** create, edit and delete SLOs (**SLOs › New SLO**, or **Edit** on an SLO's
 page); every tier reads them. Every change is recorded with who made it and when, and is
 shown as the SLO's definition history. `npm run seed` never reads or writes SLOs.
 
@@ -353,15 +373,15 @@ because of one. The full reference, every state included, is
   acceptance is pinned to that certificate: a new one has to be accepted again.
 - **Backup resolvers** are internal resolvers asked only when the main lookup fails. On
   all-in-one they are set under **Endpoint settings** on the Endpoints page; on a control
-  plane per location, with **Set backup resolvers** under **Locations** on the Deployment
-  page (or `PATCH /api/locations/:id`); an endpoint can override them on its edit page.
+  plane per location, with **Set backup resolvers** under **Locations** on the Workers
+  & locations page (or `PATCH /api/locations/:id`); an endpoint can override them on its edit page.
 - **Retirement.** A found endpoint no test has reached for 7 days of the monitor running
   retires: it is no longer checked or sent to Skylar One. **Keep as an added endpoint** on
   its page stops that.
 - **Skylar One.** Each endpoint becomes its own device with PowerPack v0.10 or later:
   [Chapter 4 › Endpoint devices](04-connecting-skylar-one.md#endpoint-devices).
 
-The Deployment page's **Endpoint checks** row counts endpoints by severity and lists the
+The **Endpoint checks** row on the Workers & locations page counts endpoints by severity and lists the
 trusted CAs and every location's backup resolvers. It reads *off* until the first
 endpoint exists, and warns when a location has no worker that checks endpoints or an
 endpoint's name is too long for Skylar One.
@@ -471,7 +491,7 @@ short, fixed list from the evidence each run already produces, and labels the ru
 | Reason | What happened | What to check |
 |---|---|---|
 | The browser did not start | Playwright could not launch the browser | The image's browser install; the PID limit |
-| The browser crashed | The browser or a page crashed | Shared memory (`shm_size`) and memory |
+| The browser crashed | The browser or a page crashed | Memory: the container's limit and how many runs share it. Not shared memory: Chromium does not use `/dev/shm` here ([Capacity](#capacity)) |
 | The browser closed before the first step | The browser went away before the test's first step started | Memory; the container logs |
 | The test runner's worker stopped | Playwright's worker process died | Memory; the PID limit |
 | The monitor ran out of threads | Creating a thread failed (`uv_thread_create`, `pthread_create`) | Raise `pids_limit`, or lower `MAX_CONCURRENT_RUNS` ([Capacity](#capacity)) |
@@ -560,8 +580,8 @@ you are recovering. Full reference:
 Under a directory or single sign-on, `create-admin` makes a **break-glass Admin**: a
 built-in account that can sign in from the collapsed *built-in account* form on the
 sign-in page when the directory is unreachable. Create one when you set up a directory, and
-keep its password with your other emergency credentials. The **Deployment** page warns
-when none exists.
+keep its password with your other emergency credentials. The **Access** page, and its
+card on **Status**, warn when none exists.
 
 ## Watching a test run (debug mode)
 
@@ -712,8 +732,8 @@ Support's first request is always the same: the logs, the versions and the confi
 Send them as one **support bundle**: an archive with every known secret removed, checked for
 them before it is written.
 
-**Start with the Deployment page.** An Admin finds a *Support bundle* section on the
-Deployment page, on an all-in-one monitor or a control plane. Choose whether to
+**Start with the Support page.** An Admin finds a *Support bundle* section on
+**System › Support**, on an all-in-one monitor or a control plane. Choose whether to
 replace test names and host names, press **Build support bundle**, and download the archive
 when it is ready, about 6 minutes later. Monitoring carries on meanwhile. The archive is kept
 for 24 hours, and the start and every download are recorded in the account history.
@@ -747,7 +767,7 @@ included and what can still be there are in the
 environment variable, never as an argument, which other users on the host could read.
 On Kubernetes and OpenShift (`--kube`) the bundle cannot pass the token into the pod, so
 it records monitor status as *not sampled* there.
-A bundle started from the Deployment page always records *not sampled* for that route.
+A bundle started from the Support page always records *not sampled* for that route.
 
 ```bash
 read -rs SYNTH_API_TOKEN && export SYNTH_API_TOKEN   # paste the token; it is not echoed
@@ -817,16 +837,27 @@ carry no statement values, URLs, credentials or run output, so they are safe to 
 ## Capacity
 
 Each run is its own Playwright process and Chromium, and runs of different tests overlap.
-The constraint is how many run at once, times what each costs: about 100 tasks (threads)
-and 450 MB at peak. Playwright's `workers` setting has no effect here, because every run
-holds one test.
+The constraint is how many run at once, times what each costs. Measured with 700 browser
+tests (December 2026, about 1.3 million samples), a run cost about **85 tasks (threads)
+and 221 MiB**, and each container about 11 tasks and 107 MiB more however many runs it
+held. A run's CPU comes in a burst as it starts. Heavier pages than the load test's use
+more memory. Playwright's `workers` setting has no effect here, because every run holds
+one test.
 
 The monitor caps how many runs it starts at once. By default the cap comes from the
 container's limits: `(pids_limit − 50) ÷ 100`, or `(memory − 256 MB) ÷ 450 MB`, whichever
 is smaller. The memory is the container's limit, or the host's total memory when the
 container has none. The shipped `pids_limit: 1024` gives 9. Set `MAX_CONCURRENT_RUNS` to choose the number yourself; the monitor warns at start
-if it is more than the limits hold. The per-run figures are estimates from one client
-measurement, so treat the derived number as a starting point.
+if it is more than the limits hold. The formula's figures (100 tasks and 450 MB a run)
+are higher than the measured cost on purpose: they come from a capture of real sites, which
+used more memory than the load test's pages, and they leave room for heavy pages. They are
+unchanged for now. In the load test, a container of 2 CPU and 4 GiB held **15 runs** at
+once before it ran out of memory (4,013 MiB), and 14 with no failures and no slower runs.
+
+**Shared memory** (`/dev/shm`) does not limit runs. Playwright starts Chromium with
+`--disable-dev-shm-usage`, so Chromium keeps that data in `/tmp` instead, and the load test
+measured 0 MiB of shared memory at every load. The worker compose file and the Helm chart
+still give 1 GB; it is unused and harmless, and no setting is needed in `docker-compose.yml`.
 
 An **API test** ([Chapter 5](05-playwright-and-writing-tests.md#api-tests)) starts no
 browser, so it costs much less. Measured side by side on one host, with each run's whole
@@ -838,7 +869,7 @@ once, so treat the two figures as a comparison rather than as limits.) The cap s
 counts an API run as one full place, so a monitor running mostly API tests has headroom
 the derived cap does not use; raise `MAX_CONCURRENT_RUNS` if you need it.
 
-The **Deployment** page's *Concurrent runs* row shows the cap, where it came from, how many
+The *Concurrent runs* row on **System › Load** shows the cap, where it came from, how many
 runs are going and waiting now, and how many scheduled runs were skipped in the last day.
 
 **Spreading starts.** Schedules fire on clock boundaries, so the monitor moves each test's
@@ -871,9 +902,17 @@ minutes. What `wide` means:
 | Complex journey, 6–8 steps | 30–60 s |
 | Slow site, SSO or MFA | 60–120 s |
 
-On a 2 vCPU / 4 GB host, **10–15 tests** at mixed intervals is comfortable, and 20–25 is
-feasible with staggered schedules. Beyond that, add a second monitor and split the groups.
-SL1 takes several monitors without change ([Chapter 4](04-connecting-skylar-one.md#more-than-one-monitor)).
+**How many tests one monitor holds.** Work out the average number of runs in flight:
+tests × run length ÷ interval, adding each schedule's share. Keep it at about **half the
+cap**. Starts are spread, but a few tests always start close together, and the extra half is
+what those moments use. With the shipped cap of 9 on a 2 vCPU / 4 GB host, that is about
+**40 tests** on five-minute schedules taking 30 s each, or about 20 taking 60 s. In a
+simulation calibrated on the measured run, 40 such tests never waited for a place; at 60,
+one run in eight waited a few seconds; none was skipped. Past that, raise the cap with the
+limits (above), add workers ([Scaling out](scaling.md)), or add a second monitor and split
+the groups: Skylar One takes several monitors without change
+([Chapter 4](04-connecting-skylar-one.md#more-than-one-monitor)). To size a larger
+deployment, pods and all, see [Sizing a deployment](../reference/sizing.md).
 
 Web Vitals capture adds work to every page load: a script in each page and a call back to
 the monitor whenever a value changes. Measured on a 2 vCPU / 4 GB container, with each spec
@@ -898,7 +937,7 @@ the previous run was still going, a code change was being tested, or the monitor
 capacity and how long the run waited. A skip never counts as a run, a failure or an SLO
 availability event, but it does lower SLO coverage, because the test was not measured.
 
-The Deployment page's *Concurrent runs* row reads the last 24 hours from those records, so
+The Load page's *Concurrent runs* row reads the last 24 hours from those records, so
 the counts survive a restart. Besides the cap and what is running now, it shows the peak in
 flight and **utilization**: each test's 95th-percentile time holding a place, divided by its
 interval, summed. That is how many runs are going at once on average. A test with fewer
@@ -1000,7 +1039,7 @@ limits how many runs it starts at once and derives the limit from the container'
 `pids_limit` ([Capacity](#capacity)). A deployment whose own compose file sets a lower
 `pids_limit` gets a lower cap: 400 gives 3, which skips runs on a monitor whose tests
 overlap more than that. Before upgrading, raise `pids_limit` (1024 gives 9, about 100 tasks
-per run) or set `MAX_CONCURRENT_RUNS`, and check the Deployment page's *Concurrent runs*
+per run) or set `MAX_CONCURRENT_RUNS`, and check the Load page's *Concurrent runs*
 row afterwards. The watchdog also stops any run that passes five minutes within a minute,
 whatever its schedule, where before a run on a long schedule went on until its next tick.
 
@@ -1051,7 +1090,7 @@ endpoint, checked every 15 minutes. Read these before upgrading:
   SL1 history for the two removed steps stops.
 - **Workers.** On a split deployment, upgrade the control plane before its workers, as
   always. A worker on this release checks the endpoints at its location; an older worker
-  checks none, and the Deployment page lists its location as not checked. A worker on this
+  checks none, and the Workers & locations page lists its location as not checked. A worker on this
   release under an older control plane is given nothing to check. A worker's own state
   (`worker/state.db`) moves to version 4.
 - **Skylar One** gains a device per endpoint once PowerPack v0.10 is installed, and
@@ -1142,7 +1181,7 @@ second location to it:
   `<test> @ <location>` device directly under the root; PowerPack v0.12 nests the devices
   under location devices
   ([Chapter 4](04-connecting-skylar-one.md#a-test-at-more-than-one-location)).
-- **Location names** may no longer contain `&`, `#`, `%` or `+`. The Deployment page lists
+- **Location names** may no longer contain `&`, `#`, `%` or `+`. The Skylar One page lists
   any existing location whose name does; rename it before adding a test there.
 
 **Rolling back below schema 33** starts the older build, which ignores the location
@@ -1176,7 +1215,7 @@ v0.10 keeps collecting unchanged. Read these before upgrading:
   positions are never read, and no test's groups change. A test with no groups starts with
   no Application, and so does a test whose first group could not name a Skylar One device
   (over 128 characters, or holding `&`, `#`, `%` or `+`) or is *Undeclared*: in Skylar One
-  those tests sit under *Undeclared*. Review the list on the Deployment page afterwards,
+  those tests sit under *Undeclared*. Review the list on the Applications page afterwards,
   and rename, delete or assign as you see fit. A new test always starts with none.
 - **Upgrade every monitor before PowerPack v0.12 goes on the SL1 that polls it.** v0.12's
   root applications read only what this release sends: against a monitor still below
@@ -1195,7 +1234,7 @@ v0.10 keeps collecting unchanged. Read these before upgrading:
   change: a worker on the previous release keeps working, and its figures read blank until
   it is upgraded. Upgrade the control plane before its workers, as always.
 - **The all-in-one location name** starts unset, and Skylar One calls the location *This
-  monitor* until an Admin names it on the Deployment page.
+  monitor* until an Admin names it on the Workers & locations page.
 
 **Rolling back below schema 34** starts the older build, which ignores the Applications,
 the reported figures and the location name; they are kept, and used again after upgrading,
@@ -1232,7 +1271,7 @@ token ([Chapter 7](07-security.md#api-tokens)). It is switched on in stages:
 
 - **An upgraded monitor keeps answering Skylar One as before.** The upgrade adds the
   tokens table empty and leaves the setting off, so nothing changes for Skylar One until an
-  Admin switches it on. The Deployment page's *Skylar One API* row warns meanwhile, with a
+  Admin switches it on. The Skylar One page's *Skylar One API* row warns meanwhile, with a
   count of the calls answered without a token, and `/api/monitor/status` reports
   `"api_tokens_required": false`. Move each monitor across in the order in
   [Chapter 4](04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens):
@@ -1244,7 +1283,7 @@ token ([Chapter 7](07-security.md#api-tokens)). It is switched on in stages:
   credential. Restoring the database from a backup brings back the setting and the tokens
   as they were.
 - **A refused poll raises no event in Skylar One**: collection just stops. After any change
-  to tokens or the setting, check the Deployment page's *Refused calls* list.
+  to tokens or the setting, check the Access page's *Refused calls* list.
 - **Skylar One's credential needs a username.** Skylar One sends the token only when the
   credential's username is set too; any text will do
   ([Chapter 4](04-connecting-skylar-one.md#step-2-point-a-credential-at-the-monitor)).
@@ -1261,6 +1300,26 @@ ignores the tokens table and the setting, and answers the polled routes to anyon
 reach them, whatever the setting said. Skylar One keeps collecting, because an older build
 ignores the credential's username and password. Upgrading again brings back the tokens and
 the setting as they were.
+
+**v0.31.0** migrates the database to schema 36 and keeps PowerPack v0.12. Nothing has to
+change in Skylar One. Read the two notes below, and tell your Operators about the first.
+
+**Admin pages by task, and more for Operators (v0.31.0, no schema change).** The menu is now
+in four groups: Monitoring, Organise, System and People. The Deployment page is gone. Its
+parts are on the **System** pages (Status, Access, Skylar One, Workers & locations, Load,
+Updates and Support), and its old address opens **Status**. Every role can read Status; the
+other System pages are for Admins only.
+
+**Operators can now change things that only Admins could before**: create, rename and move
+tests between Applications, delete an Application that holds no tests, set performance
+targets (each test's and the deployment's default), and create, edit and delete SLOs. Before
+you upgrade, review who has the Operator role on the **Users** page, and make anyone who
+should not do these a Viewer.
+
+**Cards or List on the Overview (v0.31.0, schema 36).** Each person can switch their own
+Overview between cards and a list, and the monitor remembers it. Everyone starts on cards, as
+before. **Rolling back below schema 36** needs nothing: the older build ignores the stored
+choice and shows cards.
 
 **Rolling back below schema 19** (the release that added Web Vitals) needs nothing: the
 older build ignores the page-load tables and columns, and the vitals alert simply stops
@@ -1307,7 +1366,7 @@ Monitoring stops only for the few seconds the container takes to restart. SL1 se
 one missed poll. To confirm SL1 is collecting again, check that
 `/api/results/latest?group=<group>` returns steps, not only that `/api/health` answers. On
 a monitor that requires API tokens, send the token as Skylar One does
-(`curl -k -u skylar:<token> …`), and check that the Deployment page's *Refused calls* list
+(`curl -k -u skylar:<token> …`), and check that the Access page's *Refused calls* list
 holds nothing new from your collectors.
 
 ### Upgrading to built-in accounts

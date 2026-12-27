@@ -35,7 +35,8 @@ flowchart LR
 run screenshots) answer a signed-in person or a deployment **API token**. A monitor
 installed new requires a token from the start. A monitor upgraded from a release before
 API tokens answers anyone who can reach these routes, as it always did, until an Admin
-turns on **Require API tokens** on the Deployment page; until then its *Skylar One API* row
+turns on **Require API tokens** on the Access page; until then the *Skylar One API* row on the
+Skylar One page
 warns, with a count of the calls answered without a token. See
 [API tokens](#api-tokens) below.
 
@@ -80,7 +81,7 @@ An API token lets Skylar One, a dashboard or a script read the monitor's API wit
 signing in. Tokens belong to the deployment, not to a person: a token keeps working when
 the Admin who made it leaves.
 
-- **Admins create and revoke them** on the **Deployment** page. Each has a name, a reach
+- **Admins create and revoke them** on the **Access** page (System › Access). Each has a name, a reach
   and an expiry (never, 90 days, a year, or a date). The token is shown once, when it is
   made; the monitor keeps only a hash. Creating, revoking and requiring tokens are recorded
   in the account history.
@@ -92,7 +93,7 @@ the Admin who made it leaves.
 - **Skylar One sends it** as the password of the Basic/Snippet credential, with any
   username. The username must not be blank: Skylar One sends nothing when it is
   ([Chapter 4](04-connecting-skylar-one.md#step-2-point-a-credential-at-the-monitor)).
-- **Refused calls are listed** on the Deployment page with the reason and the address they
+- **Refused calls are listed** on the Access page with the reason and the address they
   came from, because a refused Skylar One poll raises no event in Skylar One. That list, a
   token's last use and the count of calls answered without a token are kept in memory, and
   start again when the monitor restarts.
@@ -131,7 +132,7 @@ Behaviours worth knowing:
 - **Under a directory or single sign-on, built-in Admins are break-glass access** for when
   the directory is down. They sign in from a collapsed form below the directory's, only
   Admins can, and they are created, reset and enabled only from the host
-  ([Chapter 6](06-operating.md#if-nobody-can-sign-in-as-an-admin)). The **Deployment** page
+  ([Chapter 6](06-operating.md#if-nobody-can-sign-in-as-an-admin)). The **Access** page
   lists recent break-glass activity to Admins.
 - **A partial directory or SSO configuration refuses to start**, listing everything
   missing. Setting both on-switches refuses too.
@@ -241,7 +242,7 @@ production monitor.
 - [ ] Claimed promptly after install, with at least two Admins. Under LDAP or OIDC, one
       break-glass built-in Admin whose password is kept with your emergency credentials.
 - [ ] A certificate from your CA, matching `SYNTH_PUBLIC_URL`.
-- [ ] **Require API tokens** on, and the Deployment page's *Skylar One API* row reading
+- [ ] **Require API tokens** on, and the Skylar One page's *Skylar One API* row reading
       *tokens required*.
 - [ ] The nginx collector allowlist set, plus a firewall rule allowing 443 from collectors
       and users only.

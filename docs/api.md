@@ -180,9 +180,9 @@ required` while the monitor is in setup.
 ### API tokens
 
 A deployment API token is how a machine reads the API without a session.
-Admins create and revoke them on the Deployment page, or with the
+Admins create and revoke them on the Access page (System › Access), or with the
 [routes below](#api-tokens--admin). The full reference, including what the
-Deployment page shows, is
+Access page shows, is
 [Sign-in reference › API tokens](reference/authentication.md#api-tokens).
 
 - **Format** `smk_<id>_<43 characters>`. Only a hash of the secret is stored; the
@@ -312,7 +312,7 @@ holds that name: a device SL1 has not renamed yet keeps collecting, and once
 another test takes the name, the device collects that test instead.
 
 A group therefore always wins: a test named after a group that holds other
-tests is answered with that group's rows (the Deployment page warns about such
+tests is answered with that group's rows (the Skylar One page warns about such
 names). A test match returns that one test's rows, in the same shape. **A
 disabled test returns no rows**, and so does **a group whose only test is
 disabled**, so its device goes quiet rather than re-raising a failure; a group
@@ -723,7 +723,7 @@ one once the startup log has rotated.
 directory or the provider on an auth-exempt endpoint tells an unauthenticated
 caller what to attack, so the values above are method-agnostic between LDAP and
 OIDC and the strings `ldap` and `oidc` never appear here. Nothing about accounts
-appears either — no counts, and no flag for a monitor still in setup. The **Deployment** page in the web UI names the method, along
+appears either — no counts, and no flag for a monitor still in setup. The **Access** page in the web UI names the method, along
 with the same verdict — a page is not an auth-exempt endpoint.
 
 This is the intended first diagnostic on a deployment nobody can SSH into: one
@@ -955,8 +955,8 @@ milliseconds) and **`apdex_target`** (a score from 0 to 1). Either is `null`
 when the test inherits the deployment default. **Read routes return T in
 milliseconds, as stored; the write routes take seconds** — `apdex_t_s` on
 [`POST /api/tests`](#post-apitests--admin), `t_s` on
-[`PATCH /api/tests/:name/performance-target`](#patch-apitestsnameperformance-target--admin)
-and `default_t_s` on [`PUT /api/settings/performance`](#put-apisettingsperformance--admin).
+[`PATCH /api/tests/:name/performance-target`](#patch-apitestsnameperformance-target--operator)
+and `default_t_s` on [`PUT /api/settings/performance`](#put-apisettingsperformance--operator).
 
 A test row also carries **`vitals_alert`** (schema 19): `1` when an Admin has
 switched on its vitals alert, else `0`. It is set through
@@ -1125,7 +1125,7 @@ Create a test definition. `201` on success.
 `apdex_t_s` (seconds) and `apdex_target` (a score from 0 to 1) override the
 deployment's performance defaults for this test; `null` or absent inherits them.
 Stored in milliseconds, and read back as `apdex_t_ms` on the test row. The same
-rules as [`PUT /api/settings/performance`](#put-apisettingsperformance--admin):
+rules as [`PUT /api/settings/performance`](#put-apisettingsperformance--operator):
 each value a number or `null` (a string `"8"` or a boolean is `400`, never
 coerced), T at least 0.001 s (one millisecond, the smallest the column holds),
 the target between 0 and 1; a T above 15 s is accepted. The name `(deployment)`
@@ -1349,7 +1349,7 @@ Returns `{ "ok": true, "groups": [...] }`; `400` if `groups` is not an array,
 to another group moves it to another Virtual Device's poll, and the old device
 stops seeing it.
 
-### `PATCH /api/tests/:name/application` — **Admin**
+### `PATCH /api/tests/:name/application` — **Operator**
 
 Set a test's [Application](#applications), which Skylar One arranges its devices
 under (schema 34). JSON only, like the account actions; the tier check runs
@@ -1362,7 +1362,7 @@ first. Both roles.
 `null` leaves the test with none, so it appears under Undeclared. Returns
 `{ "ok": true, "application": { "id": 3, "name": "Shop" } }` (`"application": null`
 for none); `400` when `application_id` is neither a positive whole number nor
-`null`, `403` below Admin, `404` for an unknown test or Application. A change is
+`null`, `403` below Operator, `404` for an unknown test or Application. A change is
 recorded in the test's history; setting the Application it already has records
 nothing. A test's groups are not touched, and `npm run seed` never changes a
 test's Application.
@@ -1484,11 +1484,11 @@ The scheduler reads the row when a run fires, so a change applies from the next
 run with no reschedule. Each change is written to the audit history. There is no
 rename: a new name is a new SL1 index and a new start slot, so it is a new test.
 
-### `PATCH /api/tests/:name/performance-target` — **Admin**
+### `PATCH /api/tests/:name/performance-target` — **Operator**
 
 Override the test's performance target: the T (seconds) a run must complete
-within to be *satisfied*, and the Apdex score the test is held to. A target is
-definitional: the next seed overwrites it with the definition's value, and an
+within to be *satisfied*, and the Apdex score the test is held to. A test
+definition file still wins: the next seed overwrites it with the definition's value, and an
 override the seed omits resets to inherit.
 
 ```json
@@ -1647,7 +1647,7 @@ Remove a stored value, with the same check. Body `{}`.
 
 The definitional change history of one test: who changed what, when. The
 reserved name `(deployment)` returns the deployment defaults' history
-(see [`PUT /api/settings/performance`](#put-apisettingsperformance--admin)).
+(see [`PUT /api/settings/performance`](#put-apisettingsperformance--operator)).
 
 | Parameter | In | Default | Max |
 |---|---|---|---|
@@ -1660,7 +1660,7 @@ definition, so a deleted test still has a story to tell.
 
 ## Deployment settings
 
-### `PUT /api/settings/performance` — **Admin**
+### `PUT /api/settings/performance` — **Operator**
 
 Set the deployment's performance defaults: the T (seconds) every test is held
 to unless it overrides it, the Apdex target score, and N, the number of recent
@@ -1720,7 +1720,7 @@ under `(deployment)`, field `location_name`, when it changes.
 
 ### Support bundles — **Admin**, all-in-one and control plane
 
-The Deployment page's Support bundle button, as an API. A bundle is the same
+The Support page's Support bundle button (System › Support), as an API. A bundle is the same
 archive `node dist/cli/support.js bundle` writes, built by that CLI as a
 background child of the server: about six minutes, most of it the performance
 sample. See [the support bundle](reference/support-scripts.md#the-support-bundle).
@@ -1744,7 +1744,7 @@ Below Admin, each answers `403`; with no session, `401`. A worker serves none of
 
 ### API tokens — **Admin**
 
-The Deployment page's **API tokens** section, as an API. Mounted on an all-in-one
+The Access page's **API tokens** section (System › Access), as an API. Mounted on an all-in-one
 monitor and a control plane; a worker serves none of them. Each takes
 `Content-Type: application/json` with a JSON object body, as the account actions
 do. Below Admin, each answers `403`; with no session, `401`. A token cannot call
@@ -1784,7 +1784,7 @@ them. See [API tokens](#api-tokens) for how a token is sent and refused.
   with no restart. Answers `{ "required": true }`; any other body is `400`.
   Audited as `api-tokens-required` or `api-tokens-not-required`.
 
-The token list, last use and refused calls are shown on the Deployment page only;
+The token list, last use and refused calls are shown on the Access page only;
 there is no API that reads them.
 
 ---
@@ -1792,11 +1792,14 @@ there is no API that reads them.
 ## Applications
 
 Schema 34. Skylar One arranges a monitor's tests by **Application**, a list
-Admins keep. Each test has at most one ([`PATCH /api/tests/:name/application`](#patch-apitestsnameapplication--admin));
+Operators and Admins keep, on the web UI's Applications page (`/ui/applications`)
+or with these routes. Each test has at most one ([`PATCH /api/tests/:name/application`](#patch-apitestsnameapplication--operator));
 a test with none appears under **Undeclared**. Applications are separate from
-groups, which keep their jobs. Every route is **Admin**, in both roles; `POST`
-and `PATCH` take JSON only, and the tier check runs before anything is read. Each
-change is logged, not audited.
+groups, which keep their jobs. Every route is **Operator** except deleting an
+Application that may still have tests, which is **Admin**; all are in both roles.
+`POST` and `PATCH` take JSON only, and the tier check runs before anything is
+read; a Viewer gets `403` on every one. Creating, renaming and deleting an
+Application is logged, not audited; a test that moves is audited in its history.
 
 `GET /api/applications` lists them by name, with how many tests have each:
 
@@ -1818,9 +1821,28 @@ device name. `Undeclared` is reserved, in any case. `400` for a name that breaks
 these, `409` for a name another Application has, ignoring case, and `404` for an
 unknown id.
 
-`DELETE /api/applications/:id` deletes one. Its tests are left with none and
-appear under Undeclared: `{ "ok": true, "tests_undeclared": 4 }`. `404` for an
-unknown id.
+`POST /api/applications/move` moves several tests at once, to an Application or
+to none (Undeclared): `{ "test_ids": [12, 15, 31], "application_id": 3 }`, with
+`"application_id": null` for none. Test ids, not names, because a test can be
+renamed while a page is open. All or nothing, in one transaction: `400` for an
+empty or repeated id list or an id that is not a positive whole number, `404`
+for an unknown test or Application, and then nothing moves. Each test that moves
+gets a row in its history, as [`PATCH /api/tests/:name/application`](#patch-apitestsnameapplication--operator)
+writes; one already there is skipped. Returns
+`{ "ok": true, "moved": 3, "skipped": 0, "application": { "id": 3, "name": "Shop" } }`
+(`"application": null` for Undeclared). In Skylar One the tests move under the
+new Application's device at the next discovery.
+
+`DELETE /api/applications/:id/empty` (**Operator**) deletes an Application that
+no test has: `{ "ok": true }`. While any test has it the answer is `409`
+`{ "error": "…", "test_count": 9 }` and nothing changes; the check and the
+delete are one transaction, so a test moved into it meanwhile is never swept to
+Undeclared. `404` for an unknown id.
+
+`DELETE /api/applications/:id` (**Admin**) deletes one whatever it holds. Its
+tests are left with none and appear under Undeclared, and its Skylar One device
+goes: `{ "ok": true, "tests_undeclared": 4 }`. `404` for an unknown id, `403`
+for an Operator.
 
 ---
 
@@ -1890,7 +1912,7 @@ Every upload, replacement and deletion is recorded in the change history
 | 413 | Body over the size limit (the message names it in KB). |
 | 422 | Not a usable Playwright spec. Body carries `errors` with the details; nothing was written. |
 | 500 | The file could not be written. |
-| 503 | Uploads are not set up on this monitor, or its uploads folder is not writable. Checked first, before the file is validated; the **Deployment** page's *Spec uploads* row says which. |
+| 503 | Uploads are not set up on this monitor, or its uploads folder is not writable. Checked first, before the file is validated; the **Status** page's *Spec uploads* row says which. |
 
 ### `PUT /api/specs` — **Admin**
 
@@ -2281,7 +2303,7 @@ payload](manual/08-reference.md#the-slo-payload). Consumed by
 Unlike `GET /api/results/latest`, this route records nothing: SL1's requests for an SLO
 are not written anywhere.
 
-### `POST /api/slos` — **Admin**
+### `POST /api/slos` — **Operator**
 
 Create an SLO. `Content-Type: application/json` and a JSON-object body are required (`415`
 / `400`), checked after the tier, as for the account routes.
@@ -2305,13 +2327,13 @@ and must be JSON numbers (`"99.5"` is refused, not coerced). `speed_objective` a
 
 The name is fixed for the SLO's life and must work as an SL1 device name: unique among
 SLOs, at most 128 characters, and none of `& # % +`. A speed objective needs the
-deployment's default T ([`PUT /api/settings/performance`](#put-apisettingsperformance--admin)).
+deployment's default T ([`PUT /api/settings/performance`](#put-apisettingsperformance--operator)).
 
 `201 { "ok": true, "slo": { … } }`, with the stored SLO: objectives as fractions
 (`0.995`) and its key transactions. One `created` row is written to the SLO's audit
 history in the same transaction.
 
-### `PUT /api/slos/:id` — **Admin**
+### `PUT /api/slos/:id` — **Operator**
 
 Replace an SLO's whole definition; the body is the same as `POST`. `name` may be left out
 or repeated unchanged, never changed (`400`: delete and re-create instead). Last write
@@ -2319,7 +2341,7 @@ wins. Each changed field writes one `updated` row to the audit history; a PUT th
 changes nothing writes nothing. A speed objective equal to the stored one is accepted
 while scoring is off, so an unrelated edit never drops it.
 
-### `DELETE /api/slos/:id` — **Admin**
+### `DELETE /api/slos/:id` — **Operator**
 
 Delete an SLO, with a JSON-object body (`{}`). Its tests are untouched, and its audit
 history is kept, with a `deleted` row holding the last definition.
@@ -2332,7 +2354,7 @@ history is kept, with a `deleted` row holding the last definition.
 | 415 | Not `application/json` |
 
 Deleting a test removes it from every SLO it belonged to and writes a
-`key-transaction-removed` row to each of those SLOs' history, against the deleting Admin.
+`key-transaction-removed` row to each of those SLOs' history, against the person who deleted it.
 
 ### `GET /api/slos/report.csv?month=YYYY-MM` — Viewer
 
@@ -2783,7 +2805,7 @@ geo's. `400` for more than two, or for an entry that is not an IP address with
 an optional port. Every location in the list and in the answer carries
 `backup_resolvers` (`null` when none is set on that row). An endpoint's own
 `backups` override both ([`PATCH /api/endpoints/:id`](#patch-apiendpointsid--admin)).
-Logged, not audited, like the renames. The Deployment page's location editor
+Logged, not audited, like the renames. The Workers & locations page's location editor
 sends this field.
 
 #### `POST /api/worker-tokens` — **Admin**
@@ -3210,15 +3232,24 @@ route surface is complete.
 | `GET /ui/drafts/:id` | A draft's checklist (Admin) |
 | `GET /ui/failures` | Failures across all tests |
 | `GET /ui/activity` | The cron audit trail |
-| `GET /ui/admin/users` | User management: create, reset, disable, enable, delete, roles (Admin) |
+| `GET /ui/admin/users` | People › Users: search, sort and filter by role, status and sign-in source; create, reset, disable, enable, delete, roles (Admin) |
+| `GET /ui/applications` | Organise › Applications: every Application with its tests, Undeclared pinned first; search, filters, create, rename, delete and **Move to…** (every tier reads; the controls for Operator and Admin) |
+| `GET /ui/admin/performance-targets` | Organise › Performance targets: the deployment defaults and every test's effective values (Operator) |
 | `GET /ui/slos` | SLOs: every SLO, at-risk first, and the monthly report control |
 | `GET /ui/slos/:id` | An SLO's detail: key transactions, budget across the period, burn rates, coverage, definition history |
-| `GET /ui/slos/new`, `GET /ui/slos/:id/edit` | The SLO editor (Admin) |
+| `GET /ui/slos/new`, `GET /ui/slos/:id/edit` | The SLO editor (Operator) |
 | `GET /ui/slos/report?month=YYYY-MM` | The printable monthly SLO report |
 | `GET /ui/endpoints` | Endpoints: every endpoint not retired, worst first; for Admins, **Add endpoint** and the endpoint settings (trusted CAs, and in all-in-one the backup resolvers) |
 | `GET /ui/endpoints/:id` | An endpoint's page: the chain as served, DNS by location and resolver, the tests that reach it, its changes and what Skylar One receives |
 | `GET /ui/endpoints/new`, `GET /ui/endpoints/:id/edit` | The endpoint editor: add one, or change its interval and backups (Admin) |
-| `GET /ui/posture` | Deployment: what this monitor is configured to do, the identity source and its break-glass Admins (any signed-in user; break-glass activity Admin only) |
+| `GET /ui/system/status` | System › Status: the deployment diagram, a health card per topic, the optional features and the variable that turns each on, and this build (every tier; a card links to its page for Admins only) |
+| `GET /ui/system/access` | System › Access: sign-in and its break-glass Admins, break-glass activity, API tokens and refused calls, token expiry, and a Secrets section (vault, credential scoping, TLS verification) (Admin) |
+| `GET /ui/system/skylar-one` | System › Skylar One: the Skylar One API row, event links and the SL1 naming rows (Admin) |
+| `GET /ui/system/workers` | System › Workers & locations: on an all-in-one the location name and readiness to split; on a control plane workers, placement, locations, join tokens and enrolled workers; endpoint-check problems (Admin) |
+| `GET /ui/system/load` | System › Load: the concurrency cap and load, the start spread and the retention periods (Admin) |
+| `GET /ui/system/updates` | System › Updates: this build and where the backup and upgrade steps are (Admin) |
+| `GET /ui/system/support` | System › Support: the support bundle, the host support script, the `create-admin` command and the manuals (Admin) |
+| `GET /ui/posture` | The old Deployment page's address: redirects to `/ui/system/status`, keeping `?group=`. Writes nothing |
 | `GET /ui/tests/:name` | Test detail |
 | `GET /ui/tests/:name/:tab` | Test detail tab — `runs`, `steps`, `failures`, `performance`, `source`, `schedule`, `skylar`, `endpoints` |
 | `GET /login`, `GET /logout`, `POST /logout` | Session (every method). Sign-out ends the session in that browser only |
@@ -3265,10 +3296,16 @@ group renders all groups with a notice rather than an empty table.
 | DELETE | `/api/tests/:name/locations/:locationId` | **Admin** (control plane) |
 | PATCH | `/api/tests/:name/name` | **Admin** |
 | PATCH | `/api/tests/:name/file-path` | **Admin** |
-| PATCH | `/api/tests/:name/performance-target` | **Admin** |
+| PATCH | `/api/tests/:name/performance-target` | **Operator** |
 | PATCH | `/api/tests/:name/vitals-alert` | **Admin** |
 | PUT, DELETE | `/api/tests/:name/vitals-thresholds/:step` | **Admin** |
-| PUT | `/api/settings/performance` | **Admin** |
+| PUT | `/api/settings/performance` | **Operator** |
+| GET, POST | `/api/applications` | **Operator** |
+| PATCH | `/api/applications/:id` | **Operator** |
+| POST | `/api/applications/move` | **Operator** |
+| DELETE | `/api/applications/:id/empty` | **Operator** |
+| DELETE | `/api/applications/:id` | **Admin** |
+| PATCH | `/api/tests/:name/application` | **Operator** |
 | POST | `/api/api-tokens`, `/api/api-tokens/:id/revoke`, `/api/api-tokens/required` | **Admin** |
 | POST | `/api/support-bundles` | **Admin** |
 | GET | `/api/support-bundles/:id` | **Admin** |
@@ -3300,9 +3337,9 @@ group renders all groups with a notice rather than an empty table.
 | GET | `/api/logs` | Viewer, or a Read token |
 | GET | `/api/slos/latest` | API token, or none while tokens are not required |
 | GET | `/api/slos/report.csv` | Viewer, or a Read token |
-| POST | `/api/slos` | **Admin** |
-| PUT | `/api/slos/:id` | **Admin** |
-| DELETE | `/api/slos/:id` | **Admin** |
+| POST | `/api/slos` | **Operator** |
+| PUT | `/api/slos/:id` | **Operator** |
+| DELETE | `/api/slos/:id` | **Operator** |
 | GET | `/api/endpoints/latest` | API token, or none while tokens are not required |
 | POST | `/api/endpoints`, `/api/endpoints/:id/convert` | **Admin** |
 | PATCH | `/api/endpoints/:id` | **Admin** |

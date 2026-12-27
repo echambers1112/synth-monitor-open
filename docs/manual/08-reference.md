@@ -35,11 +35,11 @@ Unset, the monitor runs as one container, as it always has. See
 |---|---|---|
 | `SYNTH_ROLE` | unset (`all-in-one`) | `all-in-one`, `control-plane` or `worker`. Unset or empty is `all-in-one`. Any other value stops the container at start-up |
 | `SYNTH_CONTROL_PLANE_URL` | unset | **Worker, required.** The control plane's address. Must be `https://`, with no username or password in it |
-| `SYNTH_JOIN_TOKEN` | unset | **Worker.** The join token issued on the control plane's Deployment page, exchanged once for the worker's own credential. Required until that credential is stored as `worker-credential.json` beside the worker's database; ignored, with a warning, once it is |
+| `SYNTH_JOIN_TOKEN` | unset | **Worker.** The join token issued on the control plane's Workers & locations page (System › Workers & locations), exchanged once for the worker's own credential. Required until that credential is stored as `worker-credential.json` beside the worker's database; ignored, with a warning, once it is |
 | `SYNTH_CONTROL_PLANE_CA` | unset | **Worker.** Path to a PEM CA bundle the control plane's certificate must chain to |
 | `SYNTH_CONTROL_PLANE_FINGERPRINT` | unset | **Worker.** The control plane certificate's SHA-256 fingerprint: 64 hexadecimal digits, with or without a colon between each pair. A worker needs this or `SYNTH_CONTROL_PLANE_CA` (or both); no setting turns the check off |
 
-On a control plane, `SYNTH_PUBLIC_URL` (above) is also where the Deployment page reads the
+On a control plane, `SYNTH_PUBLIC_URL` (above) is also where the Workers & locations page reads the
 certificate fingerprint it shows when an Admin issues a join token. Without it, or when it
 is not `https://` or does not answer, the page shows the `openssl` command for reading the
 fingerprint instead. On a worker, `MAX_CONCURRENT_RUNS` and the container limits set that
@@ -91,7 +91,7 @@ of each test in the group, plus one whole-run row per test.
 | `failure_url` | string or null | `<SYNTH_PUBLIC_URL>/ui/t/<test id>`, a short link that opens the test's latest failure once signed in and still works after a rename (before v0.28.0 it carried the test's name). Null without a public URL |
 | `event_text` | string | `display_name`, plus ` - <failure_url>` when configured; on the whole-run row, the test name alone instead of `display_name`. On the whole-run row of a failed run with a stored likely cause, the cause follows the name: `<test> - <cause> <detail> on <host> at <step> - <failure_url>`, where `<step>` is the innermost failed step, with no detail or host part when there is none and *outside a named step* when no step failed. Step rows never carry it. No count, run id, time or error text, so a step row's text is byte-stable across polls and a whole-run row's changes only when the cause, its detail, its host or its step changes. At most 128 characters, the length SL1 keeps of an event label: over that the step is cut first, then the host, then the name; the cause code, its detail and the link are never cut. Apostrophes in names are backticks, because SL1 pastes the text into quoted alert formulas |
 | `transaction_status` | number | **Whole-run row only.** `1` when the latest run itself passed, else `0`. The run's own status, unlike `status`, which stays `1` when a step already shows the failure |
-| `apdex` | number or null | **Whole-run row only.** The rolling Apdex score, 0 to 1, stored with the test's newest scored scheduled run. Null until an Admin sets performance defaults, and for a test that has no scored run yet |
+| `apdex` | number or null | **Whole-run row only.** The rolling Apdex score, 0 to 1, stored with the test's newest scored scheduled run. Null until an Operator or Admin sets performance defaults, and for a test that has no scored run yet |
 | `apdex_target` | number or null | **Whole-run row only.** The target that score was judged against. Null together with `apdex`. T is never sent |
 | `runs_below_target` | number | **Whole-run row only.** How many of the newest scored runs in a row scored below their own target. `0` when unscored |
 | `performance_event_text` | string | **Whole-run row only.** The test name, plus ` - <SYNTH_PUBLIC_URL>/ui/t/<test id>/performance` when configured. Never carries the likely cause, so it is byte-stable on every poll |
@@ -331,17 +331,21 @@ docker compose exec -T monitor node -e "const db=require('better-sqlite3')('/dat
 | POST | `/api/tests` | **Admin** |
 | POST | `/api/tests/:name/run` | **Operator** |
 | PATCH | `/api/tests/:name/enabled`, `…/ignore-https-errors`, `…/documentation-url` | **Operator** |
-| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/performance-target`, `…/vitals-alert` | **Admin** |
+| PATCH | `/api/tests/:name/schedule`, `…/env-scope`, `…/groups`, `…/file-path`, `…/vitals-alert` | **Admin** |
+| PATCH | `/api/tests/:name/performance-target` | **Operator** |
 | PATCH | `/api/tests/:name/name` (rename) | **Admin** |
 | PATCH | `/api/tests/:name/labels` (control plane only) | **Admin** |
 | POST / DELETE | `/api/tests/:name/locations`, `…/locations/:locationId` (add or remove a test's location; control plane only) | **Admin** |
 | GET / POST | `/api/locations` (control plane only) | **Admin** |
 | PATCH | `/api/locations/:id` (rename; control plane only) | **Admin** |
 | PUT / DELETE | `/api/tests/:name/vitals-thresholds/:step` (set, or reset to the defaults) | **Admin** |
-| PUT | `/api/settings/performance` | **Admin** |
-| GET / POST | `/api/applications` | **Admin** |
-| PATCH / DELETE | `/api/applications/:id` (rename, delete) | **Admin** |
-| PATCH | `/api/tests/:name/application` | **Admin** |
+| PUT | `/api/settings/performance` | **Operator** |
+| GET / POST | `/api/applications` | **Operator** |
+| PATCH | `/api/applications/:id` (rename) | **Operator** |
+| POST | `/api/applications/move` (move several tests to an Application, or to Undeclared) | **Operator** |
+| DELETE | `/api/applications/:id/empty` (delete an Application with no tests) | **Operator** |
+| DELETE | `/api/applications/:id` (delete an Application that may have tests; they move to Undeclared) | **Admin** |
+| PATCH | `/api/tests/:name/application` | **Operator** |
 | PUT | `/api/settings/location` (all-in-one only) | **Admin** |
 | DELETE | `/api/tests/:name` | **Admin** |
 | POST / PUT / DELETE | `/api/specs` (upload, replace, delete an uploaded spec) | **Admin** |
@@ -350,8 +354,8 @@ docker compose exec -T monitor node -e "const db=require('better-sqlite3')('/dat
 | DELETE | `/api/users/:guid` | **Admin** |
 | GET | `/api/slos/latest`, `/api/slos/latest?slo=` | none |
 | GET | `/api/slos/report.csv?month=YYYY-MM` | Viewer |
-| POST | `/api/slos` | **Admin** |
-| PUT / DELETE | `/api/slos/:id` | **Admin** |
+| POST | `/api/slos` | **Operator** |
+| PUT / DELETE | `/api/slos/:id` | **Operator** |
 
 "Viewer" means any signed-in user; every monitor requires sign-in. Every
 `/api/tests/:name` route also accepts a renamed test's old name and acts on the renamed
@@ -390,9 +394,9 @@ own build. Details: [Sign-in reference › The account command](../reference/aut
 | One test is **stale** | Its runs take longer than its interval, or it hangs (watchdog kills it at 5 minutes) | Lengthen its interval; look at its step durations |
 | Passes by hand, fails on schedule | Different network path, timing, or a session limit from leaked sessions | Compare the screenshot and trace; add `afterEach` logout |
 | `/ui/` gives 404 | The route is `/ui` with no trailing slash | Use `https://<host>/ui` |
-| Event links point at the wrong host | `SYNTH_PUBLIC_URL` unset or stale | Set it to the address people use. The **Deployment** page confirms it |
+| Event links point at the wrong host | `SYNTH_PUBLIC_URL` unset or stale | Set it to the address people use. The **Skylar One** page's *Event links* row confirms it |
 | Sign-in shows "Invalid username or password" for everyone | Gating group or directory configuration | Check the startup probe lines in the log. See [Sign-in reference › Recovering from a lockout](../reference/authentication.md#recovering-from-a-lockout) |
-| **Performance** tab says *No Web Vitals: capture off or unavailable* | `SYNTH_WEB_VITALS=off`, or the spec imports `test` from `@playwright/test` rather than the monitor's fixture | The **Deployment** page's *Web Vitals capture* row; the spec's imports |
+| **Performance** tab says *No Web Vitals: capture off or unavailable* | `SYNTH_WEB_VITALS=off`, or the spec imports `test` from `@playwright/test` rather than the monitor's fixture | The *Web Vitals capture* row on the **Status** page; the spec's imports |
 | One built-in user keeps failing with the right password | Someone guessed at the account 100 times; it is suspended for 15 minutes | Wait, use a browser that has signed in to it before, or have an Admin reset it |
 
 For SL1-side problems, see [Chapter 4 › Troubleshooting](04-connecting-skylar-one.md#troubleshooting).

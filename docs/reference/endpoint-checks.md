@@ -28,7 +28,7 @@ the device itself is named host first, without the `endpoint:` prefix (since v0.
 The host is stored lower-cased, an international name in its punycode form, without a
 trailing dot, and an IPv6 address in its canonical form. Skylar One holds a device name of
 at most 128 characters, so a longer name is refused when an Admin adds it; a found one is
-kept but never sent to Skylar One, and the Deployment page's *Endpoint checks* row names it.
+kept but never sent to Skylar One, and the *Endpoint checks* row on the Workers & locations page names it.
 
 ## Found and added endpoints
 
@@ -96,7 +96,7 @@ MySQL server that offers TLS on a direct port is covered with `tls`.
   location) by a worker there: the lowest-numbered present worker that reports it checks
   endpoints, in the endpoint's network when the location is one. Every worker on the
   release that adds endpoint checks reports it; an older worker checks nothing. A location
-  with no such worker is listed on the Deployment page and on each endpoint as **Not
+  with no such worker is listed on the Workers & locations page and on each endpoint as **Not
   checked here**. An endpoint a test reaches from a network is checked only by a worker
   in that network.
 
@@ -145,7 +145,7 @@ Without either, every internal endpoint reads `untrusted` or `self_signed` on ev
   (`PUT /api/settings/endpoints` with `trusted_cas`; `null` or an empty string trusts
   none). The bundle holds certificates and nothing else. It applies to every endpoint, in
   both roles, and is sent to every worker that checks endpoints. Each CA's subject and
-  expiry are shown on the Endpoints page and on the Deployment page.
+  expiry are shown on the Endpoints page and on the Workers & locations page.
 - **A self-signed certificate.** On the endpoint's page, an Admin checks the certificate
   shown under *Certificate chain as served* and presses **Accept this certificate**. The
   acceptance is pinned to that certificate's SHA-256 fingerprint: it is refused (409) unless
@@ -188,11 +188,11 @@ state `resolver_fault`, and the endpoint's page shows which one answered.
 | Where | Set by |
 |---|---|
 | All-in-one, every endpoint | **Endpoint settings › Backup resolvers** on the Endpoints page (`PUT /api/settings/endpoints` with `backup_resolvers`; `null` for none) |
-| Control plane, per location | **Set backup resolvers** beside the location under **Locations** on the Deployment page (Admin), or `PATCH /api/locations/:id` with `backup_resolvers` (an array, or `null`). A network's own list replaces its geo's; a network with none uses its geo's (**Use the geo's** clears its own) |
+| Control plane, per location | **Set backup resolvers** beside the location under **Locations** on the Workers & locations page (System › Workers & locations, Admin), or `PATCH /api/locations/:id` with `backup_resolvers` (an array, or `null`). A network's own list replaces its geo's; a network with none uses its geo's (**Use the geo's** clears its own) |
 | One endpoint | **Change interval and backups** on its page (`PATCH /api/endpoints/:id` with `backups`): a list replaces its location's, `[]` asks none, `null` goes back to the location's |
 
 The override sits on the endpoint, not on a test, because tests share endpoints. Every
-location's resolvers are listed on the Deployment page, which only signed-in users read;
+location's resolvers are listed on the Workers & locations page, which only Admins read;
 no resolver address is ever sent on `/api/health` or to Skylar One.
 
 ## Retirement
@@ -227,7 +227,7 @@ certificate and DNS changes, shown under *Changes* on its page.
 - **An endpoint's page**: the chain as served, DNS by location and resolver, the tests that
   reach it, its changes, and exactly what Skylar One receives.
 - **A test's Endpoints tab**: the endpoints that test reaches, with when it last did.
-- **The Deployment page's *Endpoint checks* row**: counts by severity, the trusted CAs,
+- **The *Endpoint checks* row on the Workers & locations page**: counts by severity, the trusted CAs,
   every location's backup resolvers, any location no worker checks, and any name too long
   for Skylar One. With no endpoint yet it reads *off* and says how checks start.
 

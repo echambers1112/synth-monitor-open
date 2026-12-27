@@ -4,6 +4,47 @@ Newest first. Each release's files are on the **Releases** page. After upgrading
 that `https://<monitor-host>/api/health` reports the new `version`; see
 [Upgrading from an earlier bundle](PODMAN-DEPLOY.md#upgrading-from-an-earlier-bundle).
 
+## v0.31.0
+
+**PowerPack 0.12 stays the current PowerPack**, and nothing has to change in Skylar One. The
+upgrade migrates the database to schema 36.
+
+**Before you upgrade: Operators can do more in this release.** They can now create, rename
+and move tests between Applications, delete an Application that holds no tests, set
+performance targets (each test's and the deployment's default), and create, edit and delete
+SLOs. Only Admins could do these before. Review who has the Operator role on the **Users**
+page, and make anyone who should not do these a Viewer.
+
+What changed in the monitor:
+
+- **The menu is grouped by task:** Monitoring, Organise, System and People.
+- **System pages replace the Deployment page.** Status, Access, Skylar One, Workers &
+  locations, Load, Updates and Support each hold one part of it. API tokens are on
+  **Access**, and the support bundle is on **Support**. The old address opens **Status**.
+  Every role can read Status, which shows whether the monitor itself is healthy; the other
+  System pages are for Admins only.
+- **An Applications page**, under Organise. Every role can open it. Search, filter and sort
+  Applications, see the tests in each, and move several tests at once. Tests in no
+  Application are listed first, as *Undeclared*.
+- **Cards or List on the Overview** (schema 36). Each person can switch their own Overview
+  to a list, one row per test, which sorts by any column and can be searched. The monitor
+  remembers the choice. Everyone starts on cards, as before.
+- **The Users page** can be searched, filtered and sorted.
+- **Capacity guidance is now based on measurements** (Chapter 6, *Capacity*, and
+  `docs/reference/sizing.md`). With the shipped settings, a 2 vCPU / 4 GB host holds about
+  40 five-minute tests that take 30 seconds each, or about 20 that take 60 seconds. Pages
+  heavier than the ones measured use more memory. The monitor's own limits have not changed.
+
+**Rolling back to v0.30.0** needs nothing: it ignores the stored Overview choice and shows
+cards. Operators lose the new permissions again.
+
+After starting, check that `/api/health` reports `"version":"v0.31.0"` and
+`"schema_version":36`.
+
+Base images:
+- `nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8`
+- `node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7`
+
 ## v0.30.0
 
 **PowerPack 0.12 stays the current PowerPack**, and nothing has to change in Skylar One on

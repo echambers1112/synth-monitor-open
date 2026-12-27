@@ -6,6 +6,6 @@ description: >-
   only, so SealedSecrets or a vault sync fit as they are.
 type: application
 # The chart's own version moves with the product's: one chart per release.
-version: 0.30.0
-appVersion: "v0.30.0"
+version: 0.31.0
+appVersion: "v0.31.0"
 kubeVersion: ">=1.27.0-0"

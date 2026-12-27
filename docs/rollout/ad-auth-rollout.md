@@ -188,7 +188,7 @@ There is no switch that turns sign-in off, so the recovery path from a lockout c
 outside the application — an expired service account, a group re-scoped by your directory team, a
 domain controller migration — is a **built-in Admin**, which signs in without the directory.
 
-1. Confirm one exists: the **Deployment** page warns when none does, or run
+1. Confirm one exists: the **Access** page (System › Access) warns when none does, or run
    `docker compose exec monitor node dist/cli/accounts.js list-admins`.
 2. If none does — say the deployment was configured for LDAP before it was ever claimed — create
    one from a shell on the host:
@@ -203,7 +203,7 @@ domain controller migration — is a **built-in Admin**, which signs in without 
 Under a directory, break-glass Admins can be disabled and deleted from the Users page, but created,
 reset and enabled only with that command — so a directory Admin cannot plant a password they know
 and keep access after leaving the directory. Every break-glass sign-in is logged at `warn`, and the
-Deployment page lists the last 30 days of break-glass activity to Admins.
+Access page lists the last 30 days of break-glass activity to Admins.
 
 ---
 

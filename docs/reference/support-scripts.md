@@ -41,7 +41,7 @@ There are three ways to make one:
 
 | Way | Who | What it holds |
 |---|---|---|
-| **The Deployment page**, *Support bundle* | An Admin, in the browser, on an all-in-one monitor or a control plane | What the monitor itself can see, and the server's recent log lines. Not what only the host sees: see [What a page bundle lacks](#what-a-page-bundle-lacks) |
+| **The Support page** (System › Support), *Support bundle* | An Admin, in the browser, on an all-in-one monitor or a control plane | What the monitor itself can see, and the server's recent log lines. Not what only the host sees: see [What a page bundle lacks](#what-a-page-bundle-lacks) |
 | **`synth-support-bundle.sh`** on the host | Whoever runs the containers | Everything: the monitor's sections, plus container state, image digests, compose files, `.env` names, host facts and the container logs |
 | **The support CLI** inside the container | A site that can exec into the container but cannot run scripts on the host | The monitor's sections. No container logs, unless you pipe them in |
 
@@ -162,7 +162,7 @@ the monitor's container, in every kind of bundle:
 | `summary.txt` | `bundle_format` (a number that goes up when this file list changes) and the image version that wrote the bundle, then the role, the time, whether names and hosts were hidden, the sample length, and a note for every section that could not be collected. A host script bundle ends with the script's own notes. Read this first |
 | `health.json` | `/api/health` as the monitor answered it, or that it did not answer |
 | `versions.json` | Image version and build, Node, Playwright, Chromium revision, SQLite, and the database's schema version against the image's |
-| `deployment.txt` | The Deployment page's rows as text. On a worker, a line saying a worker has none |
+| `deployment.txt` | Every row of the System pages (Status, Access, Skylar One, Workers & locations, Load) and the Performance targets row, as text. On a worker, a line saying a worker has none |
 | `database.json` | Counts only: rows per table, tests by enabled state and schedule, the database, WAL and data folder sizes. On a worker, the same for its own `worker/state.db` |
 | `activity.json` | The last 24 hours: capacity figures, capacity skips and monitor faults per test. On a worker, what its own state holds: claims by trigger and pending gaps by reason |
 | `workers.json` | On a control plane, each worker's name, labels, version, protocol, reported cap and last sync. On a worker, its own assignment revision, lease, pending gaps, credential presence and any refusal, and its kept traces and buffered bundles. On an all-in-one, a line saying it has none |
@@ -217,7 +217,7 @@ template, no unfiltered `compose config`, no `kubectl get secret`, no full pod d
 
 The bundle is built to be safe to send, not to be anonymous. It can still hold:
 
-- **Test names**, in the Deployment rows, the activity figures and the log, unless you pass
+- **Test names**, in the `deployment.txt` rows, the activity figures and the log, unless you pass
   `--hide-names`.
 - **Host names, IP addresses and email addresses** of the monitor and the tested
   applications, unless you pass `--mask-hosts`. That includes the usernames the log records
@@ -247,7 +247,7 @@ support bundle failed: logs/monitor.log holds the value of TEST_SHOP_PASSWORD
 No archive was written: the bundle failed its own check for secrets. Send the lines above to support; they name files and sources, never values.
 ```
 
-On the Deployment page the status line shows the same `support bundle failed: … holds the
+On the Support page the status line shows the same `support bundle failed: … holds the
 value of …` line. Run by hand, `bundle` prints `leak: {"path":"…","name":"…"}` lines on
 stderr and nothing on stdout.
 
@@ -259,7 +259,7 @@ check cannot run.
 
 ### What a page bundle lacks
 
-The Deployment page's bundle holds every file in the first table above, built by the same
+The Support page's bundle holds every file in the first table above, built by the same
 code and passed by the same check. It does not hold `host/` or `cluster/`: no container
 state, image digests, compose files, `.env` names or host facts.
 

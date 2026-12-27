@@ -134,15 +134,15 @@ PowerPack updates the items it carries.
 The Dynamic Applications contain only the *path* they request. The host, the port and the
 monitor's API token come from the credential, so one PowerPack serves any monitor.
 
-1. **Create an API token on the monitor.** Sign in as an Admin, open the **Deployment**
-   page, and under **API tokens** fill in:
+1. **Create an API token on the monitor.** Sign in as an Admin, open **System › Access**,
+   and under **API tokens** fill in:
    - **Name:** who uses it, for example `Skylar One production`. Give each Skylar One
      that polls this monitor its own token, so you can see and revoke each one apart.
    - **Reaches:** **Skylar One polling**. That is the five routes the PowerPack reads, and
      nothing else.
    - **Expires:** never, in 90 days, in a year, or on a date. When a token expires,
      Skylar One's polls are refused from then on, so choose an expiry only if someone will
-     replace the token before it. The Deployment page warns 14 days ahead.
+     replace the token before it. The Access page warns 14 days ahead.
 
    Press **Create token** and copy the token. It starts `smk_`. **It is shown only this
    once**: the monitor keeps only a hash of it. If you lose it, revoke it and create another.
@@ -171,7 +171,7 @@ require them until an Admin turns that on: see
 Skylar One makes one request for that collection, does not retry, and raises no event:
 collection just stops. This was checked on Skylar One 12.3 and 12.5.5 over two polling
 cycles. Monitor Health is refused too, so it cannot report the problem either. Look at the
-monitor's **Deployment** page instead: under **API tokens**, *Refused calls* lists each
+monitor's **Access** page (System › Access) instead: under **API tokens**, *Refused calls* lists each
 refused call with its reason and the address it came from.
 
 ## Step 3: Discover the monitor
@@ -270,7 +270,7 @@ as an SL1 device name:
 
 The monitor never changes a name by itself; an Admin can rename a test (see
 [Renaming a test](#renaming-a-test)), and the rename is refused for a name that breaks the
-first two rules. Its **Deployment** page warns, under *SL1 device names*,
+first two rules. Its **Skylar One** page (System › Skylar One) warns, under *SL1 device names*,
 about every test that breaks one of these rules.
 
 ## Step 5: The Business Service
@@ -395,7 +395,7 @@ transaction's recent record is worse than its owners accept. It clears on its ow
 do not want that signal, raise K on the device's **Thresholds** page or lower the target
 on the monitor's **Performance targets** page.
 
-The Apdex alerts need scoring to be on. The monitor scores nothing until an Admin sets a
+The Apdex alerts need scoring to be on. The monitor scores nothing until an Operator or Admin sets a
 deployment default T and target on the **Performance targets** page; until then the
 Transactions application collects the run status and the failure alert works, but the
 Apdex objects receive no samples. Manual runs (*Run now*) are never scored.
@@ -433,7 +433,7 @@ and every existing Dynamic Application collect and alert exactly as before.
    **Synth Monitor: SLO Discovery** with the others. On a root device made earlier, open
    its **Collections** tab and, if *SLO Discovery* is not there, align it with the same
    credential.
-3. **Create an SLO** on the monitor (**SLOs › New SLO**, Admin), if none exists.
+3. **Create an SLO** on the monitor (**SLOs › New SLO**, Operator or Admin), if none exists.
 4. Wait up to two discovery cycles of 15 minutes: *Synth Monitor: SLO Discovery* on the
    root device makes the SLOs container, and *Synth Monitor: SLO Devices* on it makes the
    SLO devices on the next cycle. **Run Now** on either shows what it would make, but is a
@@ -670,9 +670,12 @@ collect and alert exactly as they do in the flat tree.
 ### Applications
 
 Under Tests, tests are arranged by the application they test. **Applications** are a list
-Admins keep on the monitor's **Deployment** page, in both roles: create, rename and delete,
-with each Application's test count. Each test has at most one, which an Admin picks in the
-header of the test's page (**Application › Edit**); every tier sees it there. A test's
+Operators and Admins keep on the monitor's **Applications** page (Organise › Applications),
+in both roles: create, rename, delete, and move tests between Applications several at a
+time, with each Application's test count. An Operator deletes only an Application with no
+tests; an Admin can delete one that still has tests, which moves them to *Undeclared*. Each
+test has at most one, which an Operator or Admin picks there or in the header of the test's
+page (**Application › Edit**); every tier sees it there. A test's
 groups are separate and unchanged: they keep their jobs, group devices included.
 
 - **A test with no Application** sits under an Application device named **Undeclared**. A
@@ -704,13 +707,13 @@ its own unique identifier rather than its name, which is how it keeps the plain 
 name.
 
 **On an all-in-one monitor** every test runs from one location, so each Application has one
-location device. It is called **This monitor** until an Admin names it on the Deployment
-page (**Location**, shown on an all-in-one monitor only), for example *Ashburn / DMZ*. The
+location device. It is called **This monitor** until an Admin names it on the Workers &
+locations page (**Location**, shown on an all-in-one monitor only), for example *Ashburn / DMZ*. The
 name follows the rules for location names: at most 64 characters, none of `&`, `#`, `%` or
 `+`. Leave it empty to go back to This monitor. A new name renames the devices, with
 Preserve Hostname off, and they keep collecting.
 
-**On a control plane** each location is named on the Deployment page's location list
+**On a control plane** each location is named on the Workers & locations page's location list
 ([Scaling out](scaling.md#locations)). A test sits under its home location, and each
 location added to it puts its `<test> @ <location>` device under that location
 ([A test at more than one location](#a-test-at-more-than-one-location)). A test whose home
@@ -868,12 +871,12 @@ it.
 
 **Names.** `<test> @ <location>` must work as a device name: the monitor refuses to add a
 location when that name would be over 128 characters, and location names may not contain
-`&`, `#`, `%` or `+`. The Deployment page lists older location names that do. Skylar One's
+`&`, `#`, `%` or `+`. The Skylar One page lists older location names that do. Skylar One's
 lookup tries group and test names before a location's device, ignoring punctuation and
 case, so `Checkout @ Paris` would collect a group `checkout-paris` or a test
 `Checkout Paris` instead. Adding the location, renaming it and renaming the test refuse
 that; a group or test created later that takes a device's name is listed on the
-Deployment page as *SL1 location devices answered by another name*. Renaming a
+Skylar One page as *SL1 location devices answered by another name*. Renaming a
 location or the test changes the device name as a test rename does
 ([Renaming a test](#renaming-a-test)), and a device that keeps its old name keeps
 collecting.
@@ -943,7 +946,7 @@ A monitor already connected by group moves to discovery without a gap in collect
 2. **Discover the monitor** ([Step 3](#step-3-discover-the-monitor)), with the credential
    the group devices already use.
 3. **Check the test devices** ([Step 4](#step-4-check-the-test-devices)): every test has
-   one, each collects its steps, and the monitor's Deployment page has no *SL1 device
+   one, each collects its steps, and the monitor's Skylar One page has no *SL1 device
    names* warning.
 4. **Delete the old group devices and the *Synthetic Tester* device.** Until you do, each
    failing test alerts twice, once on its group device and once on its test device, and a
@@ -953,10 +956,10 @@ A monitor already connected by group moves to discovery without a gap in collect
 ## Moving an existing monitor to API tokens
 
 A monitor upgraded from a release before API tokens still answers Skylar One's polls
-without a token, as it always did. Its Deployment page reads *Skylar One API: open* until
+without a token, as it always did. Its Skylar One page reads *Skylar One API: open* until
 an Admin requires tokens. Move in this order, and collection never stops:
 
-1. **Create a token.** On the monitor's Deployment page, create a **Skylar One polling**
+1. **Create a token.** On the monitor's Access page, create a **Skylar One polling**
    token, as in [Step 2](#step-2-point-a-credential-at-the-monitor), and copy it.
 2. **Put it in the credential.** In Skylar One, edit the credential aligned to the
    monitor's devices: set **Username** to any text (not blank) and **Password** to the
@@ -964,12 +967,12 @@ an Admin requires tokens. Move in this order, and collection never stops:
    monitor's devices use more than one credential, edit each of them, and if more than one
    Skylar One polls this monitor, give each its own token.
 3. **Check that it arrives.** Wait for a polling cycle, five minutes for the Steps
-   application and fifteen for discovery. On the Deployment page, under **API tokens**, the
+   application and fifteen for discovery. On the Access page, under **API tokens**, the
    token's *Last used* shows a time, and the count of calls answered without a token stops
    growing. If the count keeps growing, something still polls without a token; the
-   *Skylar One API* row names the address the last one came from. A credential with a blank
+   *Skylar One API* row on the Skylar One page names the address the last one came from. A credential with a blank
    username is the usual cause.
-4. **Require API tokens.** Press **Require API tokens** on the Deployment page. The
+4. **Require API tokens.** Press **Require API tokens** on the Access page. The
    confirmation says how many calls were answered without a token since the monitor
    started, and whatever made them is refused from its next call. The change is recorded
    in the account history.
@@ -1028,24 +1031,24 @@ Skylar One sends it: add `-u skylar:<token>`. Only `/api/health` answers without
 
 | Symptom | Likely cause | Check |
 |---|---|---|
-| Collection stopped, and Skylar One raised **no event** | The monitor refuses the polls: the credential carries no token, or its token was revoked or has expired. A refused poll raises no event | The monitor's **Deployment** page, under **API tokens**: *Refused calls* shows the reason and the address. *No token* from a collector means the credential sends nothing: set its username. *Token not recognised* means the password is not the token as shown: create another |
-| A token is in the credential, but the Deployment page still counts calls **answered without a token** | The credential's **Username** is blank, so Skylar One sends no credential | Set the username to any text ([Step 2](#step-2-point-a-credential-at-the-monitor)) |
+| Collection stopped, and Skylar One raised **no event** | The monitor refuses the polls: the credential carries no token, or its token was revoked or has expired. A refused poll raises no event | The monitor's **Access** page, under **API tokens**: *Refused calls* shows the reason and the address. *No token* from a collector means the credential sends nothing: set its username. *Token not recognised* means the password is not the token as shown: create another |
+| A token is in the credential, but the Skylar One page still counts calls **answered without a token** | The credential's **Username** is blank, so Skylar One sends no credential | Set the username to any text ([Step 2](#step-2-point-a-credential-at-the-monitor)) |
 | *Refused calls* reads *Outside the token's reach* | A **Skylar One polling** token is used for a route Skylar One does not poll, such as a script reading run history | Give that caller its own **Read** token |
 | Run Now: connection refused or timeout | Collector cannot reach the monitor on 443 | From the collector: `curl -k https://<monitor>/api/health`. Firewall or security group |
 | No test devices under the root device | Discovery has not run on its schedule yet (each level of the tree takes one 15-minute cycle), or cannot reach the monitor | **Run Now** on *Synth Monitor: Discovery* on the root device shows any error, but is a simulation and creates no device. From the collector: `curl -k https://<monitor>/api/monitor/status` lists every test |
-| Run Now succeeds but collects **no indexes** | The device name matches no group or test, the test is disabled, or it has not run yet | `curl -k "https://<monitor>/api/results/latest?group=<device name>"`. An empty `steps` list means a wrong name, a disabled test, or no runs. The Deployment page's *SL1 device names* row lists names that cannot work |
+| Run Now succeeds but collects **no indexes** | The device name matches no group or test, the test is disabled, or it has not run yet | `curl -k "https://<monitor>/api/results/latest?group=<device name>"`. An empty `steps` list means a wrong name, a disabled test, or no runs. The Skylar One page's *SL1 device names* row lists names that cannot work |
 | A renamed test has **two devices** | The installed PowerPack identifies devices by name | Install PowerPack v0.12 ([Renaming a test](#renaming-a-test)), then delete the device under the old name |
 | A renamed test's device keeps its **old name** | Preserve Hostname is on for the device, or the PowerPack predates the test key | The test's **Skylar One** tab. Turn Preserve Hostname off (SL1 turns it on for discovered devices); the next discovery renames the device |
-| A test device collects **other tests' steps** | The test is named after a group that holds other tests, and the group wins | Rename the test or the group. The Deployment page lists the clash |
+| A test device collects **other tests' steps** | The test is named after a group that holds other tests, and the group wins | Rename the test or the group. The Skylar One page lists the clash |
 | Two groups normalise to the same name (e.g. `a-b` and `a_b`) | The monitor refuses to guess | Rename one group, or name the device exactly after one of them |
 | Run Now shows a failure, but **no event** after two failures | Run Now is a simulation: it stores nothing and evaluates no alert | Wait for the scheduled poll on the five-minute boundary |
-| Event raised, but the message has **no link** | `SYNTH_PUBLIC_URL` not set | Set it and recreate the monitor. The Deployment page shows whether it is in effect |
+| Event raised, but the message has **no link** | `SYNTH_PUBLIC_URL` not set | Set it and recreate the monitor. The Skylar One page's *Event links* row shows whether it is in effect |
 | Chart legends show numbers instead of step names | Dynamic Application objects edited or removed | Reinstall the PowerPack's Dynamic Application, or confirm the *Step Name* label object exists in the same group as *Duration* |
 | *Skylar One Edge*'s SL1 endpoint reads **Self-signed** or **Untrusted** | The SL1 has a lab, appliance or private-CA certificate | If the endpoint is not on the Endpoints page at all, see the next row but one. On the endpoint's page, an Admin presses **Accept this certificate**, or adds the CA under **Endpoint settings** on the Endpoints page. Edge itself checks only the origin and the login page |
 | No endpoint devices under the root device | PowerPack v0.10 or later not installed, *Endpoint Discovery* not aligned on the root, or no endpoint exists | The root device's **Collections** tab. From the collector: `curl -k https://<monitor>/api/endpoints/latest` lists every endpoint |
 | An endpoint device collects nothing | The endpoint retired or was removed, or the device was renamed | `curl -k "https://<monitor>/api/endpoints/latest?endpoint=<device name>"`. The name must be the endpoint's |
 | A test's own host is **not on the Endpoints page** | The test takes its URL from a value it declares (`SL1_URL` for the Skylar One starters). The monitor never records a host that contains a declared value, in case the value is a secret, and the run's output says *Dropped … host(s)* | Add the host on the Endpoints page (**Add endpoint**, port 443, TLS) |
-| An endpoint is missing from SL1 but on the Endpoints page | Its name is over 128 characters | The Deployment page's *Endpoint checks* row names it. Add the host by a shorter name |
+| An endpoint is missing from SL1 but on the Endpoints page | Its name is over 128 characters | The *Endpoint checks* row on the Workers & locations page names it. Add the host by a shorter name |
 | *Skylar One Journey* fails at *Log in* with the right password; the screenshot reads "Maximum failed login attempts have been reached" | SL1 has locked out the monitor's address after repeated failed logins | An SL1 administrator clears it in the classic UI: **System › Monitor › Access Logs › Lockouts**. Then **Run now** |
 | Services show empty right after creation | First scheduled service processing has not run | Wait about ten minutes |
 | No SLO devices under the root device | PowerPack v0.9 or later not installed, *SLO Discovery* not aligned on the root, or no SLO exists | The root device's **Collections** tab. From the collector: `curl -k https://<monitor>/api/slos/latest` lists every SLO |

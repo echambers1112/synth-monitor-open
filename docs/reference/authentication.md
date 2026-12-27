@@ -92,7 +92,7 @@ With `AUTH_LDAP_URL` or `AUTH_OIDC_ISSUER_URL` set, people sign in through the d
 - The sign-in page shows the directory's form or button first, and below it a collapsed **Sign in with a built-in account (administrators only)** form. It is always shown, whether or not a built-in Admin exists.
 - Only built-in **Admins** can sign in this way. A built-in Viewer or Operator cannot, and demoting a built-in Admin under a directory ends their session.
 - **No new built-in account can be created from the web UI under a directory**, and resetting or enabling *any* built-in account, or raising one's role, is refused there too: reset and enable are done with the [account command](#the-account-command) from a shell on the host, and a break-glass Admin is created there rather than promoted. Otherwise a directory Admin could set a break-glass password they know — even by demoting the account, resetting it and promoting it back — and keep Admin access after leaving the directory. Disabling, deleting and demoting one stay on the Users page — they only take access away.
-- Every break-glass sign-in is logged at `warn` and recorded. The **Deployment** page shows Admins the break-glass sign-ins and account changes of the last 30 days, and warns everyone when no break-glass Admin exists.
+- Every break-glass sign-in is logged at `warn` and recorded. The **Access** page (System › Access, Admin only) shows the break-glass sign-ins and account changes of the last 30 days, and the Access card on the **Status** page warns everyone when no break-glass Admin exists.
 
 A directory deployment should create one break-glass Admin and keep its password where your team keeps emergency credentials:
 
@@ -402,10 +402,10 @@ Three tiers, ordered Viewer < Operator < Admin. A built-in account gets the role
 | Tier | Can |
 |---|---|
 | **Viewer** | Read everything — dashboard, test detail, run history, screenshots — except failure traces, which they see listed but cannot download |
-| **Operator** | Everything a Viewer can, plus *operational* actions on existing tests (toggling `ignore_https_errors`, triggering a run, setting a test's documentation link) and downloading failure traces |
-| **Admin** | Everything an Operator can, plus *definitional* changes — schedules, registering and uploading tests, and managing users and roles — and building and downloading a support bundle |
+| **Operator** | Everything a Viewer can, plus *operational* actions on existing tests (toggling `ignore_https_errors`, triggering a run, setting a test's documentation link), downloading failure traces, and *organising* the monitoring: creating, renaming and moving tests between Applications, deleting an Application with no tests, setting a test's Application, setting the default and per-test performance targets, and creating, editing and deleting SLOs |
+| **Admin** | Everything an Operator can, plus *definitional* changes — schedules, groups, registering, uploading and renaming tests, deleting an Application that still has tests, and managing users and roles — every System page but Status, and building and downloading a support bundle |
 
-The line between Operator and Admin is **operational vs. definitional**. Acting on a test as it is defined is operational and belongs to Operator; changing what a test *is*, or changing who may do what, is definitional and belongs to Admin.
+The line between Operator and Admin is **operational vs. definitional**. Acting on a test as it is defined, or organising tests into Applications and targets, is operational and belongs to Operator; changing what a test *is*, or changing who may do what, is definitional and belongs to Admin.
 
 Every tier check is enforced **server-side on the route**. Hiding a control in the UI is presentation only; calling a privileged route directly as an insufficient role is refused with a 403.
 
@@ -499,7 +499,7 @@ await fetch(`/api/users/${encodeURIComponent(adGuid)}/role`, {
 
 ### Support bundle API
 
-The Deployment page's *Support bundle* section is built on these routes, all Admin. None is exempt from sign-in: a caller with no session is refused, and an Operator or Viewer gets a 403. What a bundle holds is in the [Support scripts reference](support-scripts.md#the-support-bundle).
+The Support page's *Support bundle* section (System › Support) is built on these routes, all Admin. None is exempt from sign-in: a caller with no session is refused, and an Operator or Viewer gets a 403. What a bundle holds is in the [Support scripts reference](support-scripts.md#the-support-bundle).
 
 | Route | Tier | Purpose |
 |---|---|---|
@@ -513,7 +513,7 @@ Both `POST` routes accept only `Content-Type: application/json` with a JSON obje
 
 A deployment API token lets a machine read the monitor's API without a session: Skylar One's collectors, a dashboard, or a script. Tokens belong to the deployment, not to a person, so a token keeps working when the Admin who made it is disabled, demoted or deleted. **A token is not a user.** It never sets a signed-in user, so every route that checks a tier refuses it, and it can never make a change.
 
-**Managing tokens.** An Admin creates and revokes tokens in the **API tokens** section of the **Deployment** page (`/ui/posture`); Operators and Viewers do not see it. Each token has:
+**Managing tokens.** An Admin creates and revokes tokens in the **API tokens** section of the **Access** page (System › Access, `/ui/system/access`); Operators and Viewers do not see it. Each token has:
 
 - a **name**, 1 to 80 characters, unique among the tokens not revoked (ignoring case), saying who or what uses it;
 - a **reach**, *Skylar One polling* or *Read* (below);
@@ -539,12 +539,12 @@ Only a value starting `smk_` counts as a token. Any other Bearer value or Basic 
 
 No reach includes failure traces, which can hold captured credentials, any page under `/ui`, or any Operator or Admin route. Give each consumer its own token, with the narrower reach where it will do.
 
-**Requiring tokens.** The **Require API tokens** setting on the Deployment page decides who the five polling routes answer:
+**Requiring tokens.** The **Require API tokens** setting on the Access page decides who the five polling routes answer:
 
 - **Off:** they answer anyone who can reach the monitor, as releases before API tokens did. Each call answered without a token is counted. A call that does present a token is still checked, and refused if the token fails, so a wrong token in Skylar One shows up before the switch is turned on.
 - **On:** they answer only a signed-in session or a token whose reach includes them.
 
-A monitor whose database is first created on a release with API tokens starts with the setting **on**. A monitor upgraded from an earlier release starts with it **off**, and nothing changes for Skylar One until an Admin turns it on. The Deployment page's *Skylar One API* row warns while it is off, and `/api/monitor/status` reports it as `api_tokens_required`. The confirmation for turning it on states how many calls were answered without a token since the instance started. While the monitor is in setup, the polling routes follow the setting in the same way. The other `/api/*` routes need a session or a token whatever the setting. The order to move a monitor across without a gap in collection is in [System Manual › 4 › Moving an existing monitor to API tokens](../manual/04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens).
+A monitor whose database is first created on a release with API tokens starts with the setting **on**. A monitor upgraded from an earlier release starts with it **off**, and nothing changes for Skylar One until an Admin turns it on. The *Skylar One API* row on the Skylar One page warns while it is off, and `/api/monitor/status` reports it as `api_tokens_required`. The confirmation for turning it on states how many calls were answered without a token since the instance started. While the monitor is in setup, the polling routes follow the setting in the same way. The other `/api/*` routes need a session or a token whatever the setting. The order to move a monitor across without a gap in collection is in [System Manual › 4 › Moving an existing monitor to API tokens](../manual/04-connecting-skylar-one.md#moving-an-existing-monitor-to-api-tokens).
 
 **Refusals.** A refused call answers JSON with a stable `reason`:
 
@@ -564,7 +564,7 @@ A monitor whose database is first created on a release with API tokens starts wi
 
 **Rate limits.** A call with a valid token is counted in that token's own bucket, so a collector polling many devices from one address and a script at the same address never spend each other's limit. The polling routes allow 600 calls a minute and the other routes 100. A call with no valid token, including a revoked, expired or forged one, is counted against its source address.
 
-**What the Deployment page shows**, to Admins:
+**What the Access page shows**, to Admins:
 
 - The tokens: name, reach, who created each and when, expiry, state, and **last used**.
 - *Refused calls*: grouped by reason and source address, with a count and the last time. A token is named only when its secret matched (revoked, expired, outside its reach); a call presenting an unknown token is shown by its source alone.

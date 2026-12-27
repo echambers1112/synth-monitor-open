@@ -183,7 +183,7 @@ low_code:
 #   Group:       2
 #
 # Not per test: one value for the monitor. "true" once an Admin has turned on
-# "Require API tokens" on the Deployment page; "false" while the routes
+# "Require API tokens" on the Access page; "false" while the routes
 # Skylar One polls answer anyone who can reach the monitor. A monitor older
 # than API tokens sends no `api_tokens_required`, which reads "null" here and
 # raises nothing. Its own group, because it has no per-test index.
@@ -313,7 +313,7 @@ low_code:
 #                                             test (none at its location, or none can supply a
 #                                             credential it declares), so nothing runs it. Reported at
 #                                             once, not after two intervals: it is certain. The
-#                                             Deployment page names the reason. A manual-only test keeps
+#                                             Workers & locations page names the reason. A manual-only test keeps
 #                                             manual_only.
 #   lease_lapsed         monitor_failure      A control plane only: the test's worker lost contact with
 #                        or stale             the control plane, its lease lapsed and it stopped running
@@ -334,7 +334,7 @@ low_code:
 #                                             location back revives it. Nothing about it can be late.
 #
 # None of these carries a worker's name, label, network zone, address or
-# credential name: those appear only on the signed-in Deployment page. A
+# credential name: those appear only on the signed-in Workers & locations page. A
 # location's display name does appear, in an added location's row name: a
 # recorded judgment in the exemption matrix, because the name is the
 # troubleshooting story and the device name already carries it.
